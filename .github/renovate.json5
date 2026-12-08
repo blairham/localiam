@@ -1,0 +1,26 @@
+// https://docs.renovatebot.com/configuration-options/
+//
+// Rendered from blairham/.github baseline/renovate.json5.tmpl by `make sync`.
+// Everything every repository shares (schedule, the CodeQL and reusable-
+// workflow groups, the Go toolchain rules) is in the preset this extends, so
+// a change there reaches every repository without a re-sync. Rendered here is
+// only what differs: gomod groups derived from go.mod's direct requires, and
+// docker ignores from overrides/localiam.yml.
+{
+  $schema: "https://docs.renovatebot.com/renovate-schema.json",
+  extends: ["github>blairham/.github//renovate/default.json5"],
+  packageRules: [
+    // aws-sdk-go-v2 releases its modules together; one PR, not six.
+    {
+      matchManagers: ["gomod"],
+      matchPackageNames: ["/^github\\.com/aws/aws-sdk-go-v2.*$/"],
+      groupName: "aws-sdk",
+    },
+    // kgo, kadm and kmsg are versioned separately but released together.
+    {
+      matchManagers: ["gomod"],
+      matchPackageNames: ["/^github\\.com/twmb/franz-go.*$/"],
+      groupName: "franz-go",
+    },
+  ],
+}
