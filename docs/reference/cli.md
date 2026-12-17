@@ -179,12 +179,25 @@ preloads long-lived static credentials for that case:
 ]
 ```
 
-`accessKeyId` and `secretKey` are required. `sessionToken`, `expiration`
+`accessKeyId` and `secretKey` are required, except in an entry that only
+[names a service](#services-without-a-key). `sessionToken`, `expiration`
 (RFC 3339) and `sessionName` (the role session the [STS stand-in](#the-sts-stand-in)
 answers with) are optional; a principal with an `expiration` stops verifying after
 it. The init step sets `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY` to the same
 values. The proper fix is a native sidecar (`restartPolicy: Always` on an init
 container, Kubernetes ≥ 1.29), which starts before other init containers.
+
+### Services without a key
+
+With `-session-key-file`, a session verifies only while the server holds a
+principal of the service its `svc` claim names, so removing that principal
+refuses the service's sessions at once, before they expire. An entry with a
+`service` and neither `accessKeyId` nor `secretKey` holds the service for that
+purpose alone. It is not a credential: no request can sign in with it.
+
+```json
+[{"service": "app.api"}]
+```
 
 ## The STS stand-in
 

@@ -15,6 +15,9 @@ import (
 // for. SecretKey is what the verifier re-derives the signing key from, which is
 // only possible because localiam mints its own credentials — there is no AWS in
 // the loop, and there is no network call anywhere in verification.
+//
+// A preloaded principal with neither key nor secret only names its service: it
+// keeps the service's sessions valid (see Store.Resolve) and is no credential.
 type Principal struct {
 	Expiration   time.Time `json:"expiration,omitempty"`
 	AccessKeyID  string    `json:"accessKeyId"`
@@ -33,6 +36,9 @@ func (p Principal) Expired(now time.Time) bool {
 	return !p.Expiration.IsZero() && now.After(p.Expiration)
 }
 
+// keyless reports whether p only names a service.
+func (p Principal) keyless() bool { return p.AccessKeyID == "" && p.SecretKey == "" }
+
 // Store maps access key IDs to principals. It is safe for concurrent use: the
 // STS shim issues into it while adapters verify against it.
 type Store struct {
@@ -41,7 +47,9 @@ type Store struct {
 	// preloaded are the access keys ReplacePreloaded put here, which its next
 	// call may take away again; a key Add put here is never one of them.
 	preloaded map[string]bool
-	mu        sync.RWMutex
+	// services are those its keyless principals named.
+	services map[string]bool
+	mu       sync.RWMutex
 }
 
 // NewStore returns an empty store.
@@ -54,14 +62,23 @@ func NewStore() *Store {
 // added or replaced. Principals Add registered are kept, so re-reading a
 // principals file never drops a credential an agent registered.
 //
+// A principal with no key and no secret only holds its service. It is never
+// stored under its empty key, where a request naming no key would find it, with
+// an empty secret anyone can sign with.
+//
 // The swap is one critical section: a lookup sees the old set or the new one,
 // never a service whose principal was removed and not yet re-added.
 func (s *Store) ReplacePreloaded(ps []Principal) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	next := make(map[string]bool, len(ps))
+	services := map[string]bool{}
 	for _, p := range ps {
-		next[p.AccessKeyID] = true
+		if p.keyless() {
+			services[p.Service] = true
+		} else {
+			next[p.AccessKeyID] = true
+		}
 	}
 	for k := range s.preloaded {
 		if !next[k] {
@@ -69,9 +86,11 @@ func (s *Store) ReplacePreloaded(ps []Principal) {
 		}
 	}
 	for _, p := range ps {
-		s.by[p.AccessKeyID] = p
+		if !p.keyless() {
+			s.by[p.AccessKeyID] = p
+		}
 	}
-	s.preloaded = next
+	s.preloaded, s.services = next, services
 }
 
 // Add registers or replaces a principal.
@@ -103,7 +122,7 @@ func (s *Store) SetSessionKey(k *SessionKey) {
 // a session key that verifies it. Expiry is not checked here, as in Lookup.
 //
 // A session is bound to its service: it resolves only while the store holds a
-// principal of the service the token names, as SeaweedFS ends a session whose
+// principal of the service the token names, with a key or without one, as SeaweedFS ends a session whose
 // role is deleted. So removing a service's principal (an association deleted)
 // refuses its sessions at once, rather than at their expiry.
 func (s *Store) Resolve(accessKeyID, sessionToken string) (Principal, error) {
@@ -127,13 +146,17 @@ func (s *Store) Resolve(accessKeyID, sessionToken string) (Principal, error) {
 	return p, nil
 }
 
-// holdsService reports whether a held principal is of service.
+// holdsService reports whether a held principal, keyless ones included, is of
+// service.
 func (s *Store) holdsService(service string) bool {
 	if service == "" {
 		return false
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	if s.services[service] {
+		return true
+	}
 	for _, p := range s.by {
 		if p.Service == service {
 			return true
@@ -188,22 +211,24 @@ func LoadStore(path string) (*Store, error) {
 		return nil, fmt.Errorf("parsing principals %s: %w", path, err)
 	}
 	s := NewStore()
-	for _, p := range ps {
-		s.Add(p)
-	}
+	s.ReplacePreloaded(ps)
 	return s, nil
 }
 
 // ParsePrincipals reads a principals file's content: a JSON array of
-// principals, each with an access key and a secret.
+// principals, each with an access key and a secret, or with neither and a
+// service.
 func ParsePrincipals(raw []byte) ([]Principal, error) {
 	var ps []Principal
 	if err := json.Unmarshal(raw, &ps); err != nil {
 		return nil, err
 	}
 	for _, p := range ps {
-		if p.AccessKeyID == "" || p.SecretKey == "" {
-			return nil, fmt.Errorf("principal %q: accessKeyId and secretKey are required", p.ARN)
+		switch {
+		case p.keyless() && p.Service == "":
+			return nil, fmt.Errorf("principal %q: give accessKeyId and secretKey, or a service", p.ARN)
+		case !p.keyless() && (p.AccessKeyID == "" || p.SecretKey == ""):
+			return nil, fmt.Errorf("principal %q: accessKeyId and secretKey are required together", p.ARN)
 		}
 	}
 	return ps, nil
