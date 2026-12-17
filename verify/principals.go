@@ -22,6 +22,10 @@ type Principal struct {
 	SessionToken string    `json:"sessionToken,omitempty"`
 	Service      string    `json:"service,omitempty"`
 	ARN          string    `json:"arn"`
+	// SessionName is the role session a credential for a role ARN stands for,
+	// as STS names it in the assumed-role ARN GetCallerIdentity answers with.
+	// Only the STS stand-in reads it; verification never does.
+	SessionName string `json:"sessionName,omitempty"`
 }
 
 // Expired reports whether the credential has lapsed as of now.

@@ -17,6 +17,7 @@ import (
 	"github.com/blairham/localiam/internal/proxy"
 	"github.com/blairham/localiam/internal/server"
 	"github.com/blairham/localiam/internal/shell"
+	"github.com/blairham/localiam/internal/sts"
 	"github.com/blairham/localiam/verify"
 )
 
@@ -93,6 +94,7 @@ type serverFlags struct {
 	kafkaKey     string
 	kafkaListen  string
 	kafkaBackend string
+	stsListen    string
 	pgPort       int
 }
 
@@ -111,6 +113,10 @@ func parseServerFlags(args []string) (serverFlags, error) {
 	)
 	fs.StringVar(&f.principals, "principals", "",
 		"JSON file of bootstrap principals to preload (see verify.LoadStore)")
+
+	fs.StringVar(&f.stsListen, "sts-listen", "",
+		"also serve the STS Query API (GetCallerIdentity) over the principals on this address, "+
+			"e.g. :8081 (empty disables it)")
 
 	fs.StringVar(&f.redisListen, "redis-proxy-listen", "",
 		"also run the Redis IAM proxy on this address, e.g. :6379 (empty disables it)")
@@ -193,9 +199,16 @@ func runServer(args []string) error {
 	defer stop()
 
 	// One slot per goroutine that can send, so none blocks after the first error.
-	errCh := make(chan error, 4)
+	errCh := make(chan error, 5)
 	if err := startProxies(ctx, f, localVerifier{srv: srv}, errCh); err != nil {
 		return err
+	}
+
+	if f.stsListen != "" {
+		// The STS stand-in reads the same store the verifiers do, so a key
+		// registered or preloaded here answers GetCallerIdentity too.
+		slog.Info("localiam: sts listening", "addr", f.stsListen)
+		go func() { errCh <- serveCtx(ctx, f.stsListen, sts.New(store)) }()
 	}
 
 	slog.Info("localiam server listening", "addr", f.listen, "region", f.region)

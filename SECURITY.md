@@ -21,6 +21,9 @@ It is **not** an authentication system for anything you care about:
   a PLAINTEXT Kafka listener), or, for MySQL, with one backend password the
   proxy holds in its environment. The backends must never be reachable except
   through the proxy.
+- With `-sts-listen`, `localiam server` answers STS `GetCallerIdentity` for
+  the credentials it holds, over plain HTTP. It issues nothing: every other
+  STS action, `AssumeRole` included, is refused.
 - `localiam gen-certs` writes a private key to disk for a throwaway CA.
 - With `LOCALIAM_SHELL_TOKEN` set, `localiam server` mounts `POST /debug/sh`, a
   gated diagnostic shell, on its API port. It cannot exec, write or signal,
