@@ -12,6 +12,8 @@ notes when this file was started.
 
 ## [Unreleased]
 
+## [0.0.7] - 2026-12-17
+
 ### Added
 
 - `localiam server -session-key-file -session-issuer`: credentials nobody
@@ -24,8 +26,8 @@ notes when this file was started.
   expiration. A session is bound to its service: it verifies only while the
   server holds a principal of that service, so removing the service's
   principal ends its sessions at once. Preloaded and registered principals
-  are unchanged.
-- `verify.SessionKey`, `Store.SetSessionKey` and `Store.Resolve`.
+  are unchanged. (#68)
+- `verify.SessionKey`, `Store.SetSessionKey` and `Store.Resolve`. (#68)
 
 ## [0.0.6] - 2026-12-17
 
