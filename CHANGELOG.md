@@ -12,6 +12,8 @@ notes when this file was started.
 
 ## [Unreleased]
 
+## [0.0.8] - 2026-12-17
+
 ### Added
 
 - `localiam server -reload-interval`: re-read `-principals`, `-specs` and
@@ -19,8 +21,9 @@ notes when this file was started.
   (registered principals are kept; a change that does not parse is refused
   whole), and `GET /v1/config`, the SHA-256 of each file held, so whoever
   changed the files can tell when the server has them. For a Secret volume the
-  kubelet updates in place. (blairham/kind-aws#61)
+  kubelet updates in place. (#70, blairham/kind-aws#61)
 - `Store.ReplacePreloaded` and `verify.ParsePrincipals`, `verify.ParseSessionKey`.
+  (#70)
 
 ## [0.0.7] - 2026-12-17
 
