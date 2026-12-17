@@ -315,6 +315,8 @@ func TestGetCallerIdentityAnswersASession(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := verify.NewStore()
+	// The sessions' service, held: a session resolves only while it is.
+	store.Add(verify.Principal{AccessKeyID: testKey, SecretKey: testSecret, ARN: roleARN, Service: "app.api"})
 	store.SetSessionKey(k)
 	h := sts.New(store)
 	h.Log = slog.New(slog.DiscardHandler)
@@ -341,6 +343,7 @@ func TestGetCallerIdentityAnswersASession(t *testing.T) {
 	// Past its expiration the session is ExpiredToken, as a lapsed credential.
 	tok := signSession(t, key, map[string]any{
 		"iss": "kind-aws", "sid": "s-old", "exp": time.Now().Add(-time.Minute).Unix(), "role": roleARN,
+		"svc": "app.api",
 	})
 	ak, secret := k.SessionCredentials("s-old")
 	_, err = client(srv, "us-east-1", ak, secret, tok).

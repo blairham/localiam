@@ -21,7 +21,10 @@ notes when this file was started.
   S3 gateway and localiam's verifiers and STS stand-in accept the same
   per-pod credentials with nothing registered. The token's `role`, `snam`,
   `svc` and `exp` are the principal's ARN, session name, service and
-  expiration. Preloaded and registered principals are unchanged.
+  expiration. A session is bound to its service: it verifies only while the
+  server holds a principal of that service, so removing the service's
+  principal ends its sessions at once. Preloaded and registered principals
+  are unchanged.
 - `verify.SessionKey`, `Store.SetSessionKey` and `Store.Resolve`.
 
 ## [0.0.6] - 2026-12-17

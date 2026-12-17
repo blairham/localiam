@@ -133,6 +133,7 @@ func TestRDSAcceptsASessionCredential(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := verify.NewStore()
+	store.Add(parentPrincipal())
 	if _, noKey := verify.RDS(
 		token,
 		"mysql",
@@ -194,6 +195,7 @@ func TestSessionRefusals(t *testing.T) {
 				t.Fatal(err)
 			}
 			store := verify.NewStore()
+			store.Add(parentPrincipal())
 			store.SetSessionKey(k)
 			if _, err := verify.RDS(token, "mysql", 3306, "app", testRegion, store, now); !errors.Is(err, tc.want) {
 				t.Errorf("err = %v, want %v", err, tc.want)
@@ -231,5 +233,38 @@ func TestNewSessionKeyRefusesWeakKeys(t *testing.T) {
 	}
 	if _, err := verify.NewSessionKey(make([]byte, 32), ""); err == nil {
 		t.Error("an empty issuer was accepted")
+	}
+}
+
+// parentPrincipal is the held principal of service app.api that the test
+// sessions are bound to.
+func parentPrincipal() verify.Principal {
+	return verify.Principal{
+		AccessKeyID: testAccessKey, SecretKey: testSecretKey, ARN: "arn:aws:iam::111122223333:role/api",
+		Service: "app.api",
+	}
+}
+
+// TestASessionEndsWithItsService: once the store no longer holds a principal
+// of the session's service, the session is an unknown key, before its expiry.
+func TestASessionEndsWithItsService(t *testing.T) {
+	t.Parallel()
+	key, k := sessionKey(t)
+	now := time.Now().UTC()
+	tok := sessionToken(t, key, sessionClaims(now.Add(time.Hour)))
+	ak, _ := k.SessionCredentials("s1")
+	held := verify.NewStore()
+	held.Add(parentPrincipal())
+	held.SetSessionKey(k)
+	if _, err := held.Resolve(ak, tok); err != nil {
+		t.Fatalf("with its service held: %v", err)
+	}
+	other := parentPrincipal()
+	other.Service = "app.other"
+	gone := verify.NewStore()
+	gone.Add(other)
+	gone.SetSessionKey(k)
+	if _, err := gone.Resolve(ak, tok); !errors.Is(err, verify.ErrUnknownKey) {
+		t.Errorf("without its service: %v, want ErrUnknownKey", err)
 	}
 }
