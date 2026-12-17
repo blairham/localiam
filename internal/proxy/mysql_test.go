@@ -179,6 +179,7 @@ func writeMyPacket(w io.Writer, seq byte, p []byte) error {
 }
 
 type myHarnessOpts struct {
+	tls           *tls.Config
 	now           func() time.Time
 	backendUser   string
 	backendPass   string
@@ -204,7 +205,7 @@ func myProxyIn(t *testing.T, backendAddr string, o myHarnessOpts) string {
 	p, err := proxy.NewMySQL(proxy.MySQLOptions{
 		Verify: myVerifier{store: store, now: o.now}, Backend: backendAddr,
 		BackendUser: o.backendUser, BackendPassword: o.backendPass, PasswordLogin: o.passwordLogin,
-		Host: myHost, Port: myPort,
+		Host: myHost, Port: myPort, TLS: o.tls,
 	})
 	if err != nil {
 		t.Fatalf("NewMySQL: %v", err)
