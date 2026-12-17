@@ -12,6 +12,18 @@ notes when this file was started.
 
 ## [Unreleased]
 
+### Added
+
+- `localiam server -session-key-file -session-issuer`: credentials nobody
+  registered verify when their session token is a session the key signed, in
+  SeaweedFS's stateless STS session format (an HS256 JWT; the access key and
+  secret are derived from its session id), so one signing key lets SeaweedFS's
+  S3 gateway and localiam's verifiers and STS stand-in accept the same
+  per-pod credentials with nothing registered. The token's `role`, `snam`,
+  `svc` and `exp` are the principal's ARN, session name, service and
+  expiration. Preloaded and registered principals are unchanged.
+- `verify.SessionKey`, `Store.SetSessionKey` and `Store.Resolve`.
+
 ## [0.0.6] - 2026-12-17
 
 ### Added

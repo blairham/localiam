@@ -93,7 +93,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			fmt.Sprintf("Could not find operation %s for version %s", action, Version))
 		return
 	}
-	p, _ := h.Store.Lookup(res.AccessKeyID) // APICall just found it
+	// APICall just resolved it, a held key or a session token's: an error here
+	// is a principal removed in between, refused as any unknown key is.
+	p, err := h.Store.Resolve(res.AccessKeyID, r.Header.Get("X-Amz-Security-Token"))
+	if err != nil {
+		status, code, msg := errorFor(err)
+		writeError(w, reqID, status, code, msg)
+		return
+	}
 	id := CallerIdentity(p)
 	h.Log.Info("localiam: sts GetCallerIdentity", "accessKeyId", res.AccessKeyID, "arn", id.Arn)
 	writeXML(w, http.StatusOK, getCallerIdentityResponse{

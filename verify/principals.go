@@ -36,8 +36,9 @@ func (p Principal) Expired(now time.Time) bool {
 // Store maps access key IDs to principals. It is safe for concurrent use: the
 // STS shim issues into it while adapters verify against it.
 type Store struct {
-	by map[string]Principal
-	mu sync.RWMutex
+	by       map[string]Principal
+	sessions *SessionKey
+	mu       sync.RWMutex
 }
 
 // NewStore returns an empty store.
@@ -57,6 +58,34 @@ func (s *Store) Lookup(accessKeyID string) (Principal, bool) {
 	defer s.mu.RUnlock()
 	p, ok := s.by[accessKeyID]
 	return p, ok
+}
+
+// SetSessionKey makes the store also resolve session principals: credentials
+// nobody added, which their session token carries (see SessionKey).
+func (s *Store) SetSessionKey(k *SessionKey) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sessions = k
+}
+
+// Resolve is Lookup, and then, for a key the store does not hold that arrives
+// with a session token, the principal the token stands for when the store has
+// a session key that verifies it. Expiry is not checked here, as in Lookup.
+func (s *Store) Resolve(accessKeyID, sessionToken string) (Principal, error) {
+	if p, ok := s.Lookup(accessKeyID); ok {
+		return p, nil
+	}
+	s.mu.RLock()
+	k := s.sessions
+	s.mu.RUnlock()
+	if k == nil || sessionToken == "" {
+		return Principal{}, fmt.Errorf("%w: %s", ErrUnknownKey, accessKeyID)
+	}
+	p, err := k.Principal(accessKeyID, sessionToken)
+	if err != nil {
+		return Principal{}, fmt.Errorf("%w: %s: %w", ErrUnknownKey, accessKeyID, err)
+	}
+	return p, nil
 }
 
 // Sweep drops every credential that lapsed before now and reports how many went.

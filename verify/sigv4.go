@@ -236,9 +236,9 @@ func Verify(p Presigned, exp Expectation, store *Store, now time.Time) (Result, 
 		return Result{}, err
 	}
 
-	principal, ok := store.Lookup(cred.AccessKeyID)
-	if !ok {
-		return Result{}, fmt.Errorf("%w: %s", ErrUnknownKey, cred.AccessKeyID)
+	principal, err := store.Resolve(cred.AccessKeyID, p.Query.Get(paramSecurityToken))
+	if err != nil {
+		return Result{}, err
 	}
 	// A token is only as good as the credential that signed it. AWS rejects one
 	// signed with a lapsed session credential even while the token's own window

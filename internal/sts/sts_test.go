@@ -6,8 +6,11 @@ package sts_test
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -299,4 +302,65 @@ func TestCallerIdentityShapes(t *testing.T) {
 	if strings.Split(a.UserID, ":")[0] != strings.Split(b.UserID, ":")[0] {
 		t.Errorf("one role, two ids: %s, %s", a.UserID, b.UserID)
 	}
+}
+
+// TestGetCallerIdentityAnswersASession: a credential nobody registered, whose
+// session token a session key verifies (kind-aws's per-pod credentials), is
+// answered with its own role session; two sessions of one role are told apart.
+func TestGetCallerIdentityAnswersASession(t *testing.T) {
+	t.Parallel()
+	key := []byte(strings.Repeat("k", 32))
+	k, err := verify.NewSessionKey(key, "kind-aws")
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := verify.NewStore()
+	store.SetSessionKey(k)
+	h := sts.New(store)
+	h.Log = slog.New(slog.DiscardHandler)
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+
+	for _, sid := range []string{"1b4e28ba2fa111d2883f0016d3cca427", "6fa459ea0bef4c3fa0b3f1d8c9e1e2f3"} {
+		snam := "eks-dev-api-" + sid
+		tok := signSession(t, key, map[string]any{
+			"iss": "kind-aws", "sid": sid, "exp": time.Now().Add(time.Hour).Unix(),
+			"role": roleARN, "snam": snam, "svc": "app.api",
+		})
+		ak, secret := k.SessionCredentials(sid)
+		out, callErr := client(srv, "us-east-1", ak, secret, tok).
+			GetCallerIdentity(context.Background(), &awssts.GetCallerIdentityInput{})
+		if callErr != nil {
+			t.Fatal(callErr)
+		}
+		if got, want := aws.ToString(out.Arn), "arn:aws:sts::111122223333:assumed-role/app/"+snam; got != want {
+			t.Errorf("Arn = %q, want %q", got, want)
+		}
+	}
+
+	// Past its expiration the session is ExpiredToken, as a lapsed credential.
+	tok := signSession(t, key, map[string]any{
+		"iss": "kind-aws", "sid": "s-old", "exp": time.Now().Add(-time.Minute).Unix(), "role": roleARN,
+	})
+	ak, secret := k.SessionCredentials("s-old")
+	_, err = client(srv, "us-east-1", ak, secret, tok).
+		GetCallerIdentity(context.Background(), &awssts.GetCallerIdentityInput{})
+	if code := apiCode(t, err); code != "ExpiredToken" {
+		t.Errorf("expired session: %s, want ExpiredToken", code)
+	}
+}
+
+// signSession signs claims as a session token; test-only, standing in for the
+// issuer (verify's cross-check pins the format against SeaweedFS's own).
+func signSession(t *testing.T, key []byte, claims map[string]any) string {
+	t.Helper()
+	enc := base64.RawURLEncoding
+	c, err := json.Marshal(claims)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signing := enc.EncodeToString([]byte(`{"alg":"HS256","typ":"JWT"}`)) + "." + enc.EncodeToString(c)
+	mac := hmac.New(sha256.New, key)
+	mac.Write([]byte(signing))
+	return signing + "." + enc.EncodeToString(mac.Sum(nil))
 }

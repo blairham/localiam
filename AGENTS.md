@@ -45,6 +45,7 @@ verify/                    PUBLIC — the verifier: identity, expiry, scope, sig
   request.go               APICall: header-signed API calls (the STS stand-in's), same key derivation
   request_test.go          CROSS-CHECK — STS calls captured from the aws CLI, boto3 and the Go SDK
   principals.go            access key -> secret/ARN/service store, with credential expiry + Sweep
+  session.go               session principals: credentials a signed session token carries (SeaweedFS's STS format)
   stores.go                the four token shapes: ElastiCache, RDS, and BOTH MSK mechanisms
   stores_test.go           CROSS-CHECK tests — vectors minted by third-party implementations
   shapes_test.go           the REAL rds signer, and both path-separator forms

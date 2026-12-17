@@ -68,9 +68,9 @@ func APICall(r *http.Request, body []byte, exp RequestExpectation, store *Store,
 		return Result{}, err
 	}
 
-	principal, ok := store.Lookup(a.cred.AccessKeyID)
-	if !ok {
-		return Result{}, fmt.Errorf("%w: %s", ErrUnknownKey, a.cred.AccessKeyID)
+	principal, err := store.Resolve(a.cred.AccessKeyID, r.Header.Get("X-Amz-Security-Token"))
+	if err != nil {
+		return Result{}, err
 	}
 	if principal.Expired(now) {
 		return Result{}, fmt.Errorf("%w: %s lapsed %s ago", ErrCredExpired,
