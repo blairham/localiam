@@ -259,6 +259,16 @@ func TestASessionEndsWithItsService(t *testing.T) {
 	if _, err := held.Resolve(ak, tok); err != nil {
 		t.Fatalf("with its service held: %v", err)
 	}
+	keyless := verify.NewStore()
+	keyless.ReplacePreloaded([]verify.Principal{{Service: "app.api"}})
+	keyless.SetSessionKey(k)
+	if _, err := keyless.Resolve(ak, tok); err != nil {
+		t.Errorf("with its service held by a keyless principal: %v", err)
+	}
+	keyless.ReplacePreloaded([]verify.Principal{{Service: "app.other"}})
+	if _, err := keyless.Resolve(ak, tok); !errors.Is(err, verify.ErrUnknownKey) {
+		t.Errorf("once the keyless principal is gone: %v, want ErrUnknownKey", err)
+	}
 	other := parentPrincipal()
 	other.Service = "app.other"
 	gone := verify.NewStore()
