@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"crypto/tls"
 	"encoding/binary"
 	"errors"
@@ -101,6 +102,12 @@ type MySQLOptions struct {
 	// BackendPassword is the backend's own password for BackendUser — the
 	// store's credential, never the client's token. Empty logs in without one.
 	BackendPassword string
+	// PasswordLogin lets a client that names BackendUser log in with
+	// BackendPassword, as an RDS master user keeps doing beside the IAM users
+	// once IAM database authentication is on. The proxy checks the scramble
+	// itself, so no token and no cleartext plugin are involved. Every other
+	// user still needs a token.
+	PasswordLogin bool
 	// Host and Port are what the token must have been signed against — the
 	// values the workload was configured with, not the backend's real address.
 	Host string
@@ -135,6 +142,8 @@ func NewMySQL(opts MySQLOptions) (*MySQL, error) {
 		return nil, errors.New("proxy: a Backend is required")
 	case opts.Host == "":
 		return nil, errors.New("proxy: a Host is required — the token is signed against it")
+	case opts.PasswordLogin && opts.BackendUser == "":
+		return nil, errors.New("proxy: PasswordLogin needs a BackendUser, the one user it lets in by password")
 	}
 	if opts.Port == 0 {
 		opts.Port = 3306
@@ -217,19 +226,24 @@ func (m *MySQL) handle(ctx context.Context, raw net.Conn) {
 	}
 
 	client := &myConn{Conn: raw}
-	hs, token, ok := m.authenticateClient(ctx, client)
+	login, ok := m.authenticateClient(ctx, client)
 	if !ok {
 		return
 	}
+	hs := login.hs
 
-	id, err := m.opts.Verify.VerifyRDS(ctx, token, m.opts.Host, m.opts.Port, hs.user)
-	if err != nil {
-		// The client only learns "access denied", which is all RDS tells it, so
-		// this log line is the only place the REASON exists.
-		m.log.Info("localiam: mysql auth rejected",
-			"dbUser", hs.user, "remote", raw.RemoteAddr().String(), "reason", err.Error())
-		m.deny(client, hs.user)
-		return
+	var id Identity
+	if !login.byPassword {
+		var err error
+		id, err = m.opts.Verify.VerifyRDS(ctx, login.token, m.opts.Host, m.opts.Port, hs.user)
+		if err != nil {
+			// The client only learns "access denied", which is all RDS tells it, so
+			// this log line is the only place the REASON exists.
+			m.log.Info("localiam: mysql auth rejected",
+				"dbUser", hs.user, "remote", raw.RemoteAddr().String(), "reason", err.Error())
+			m.deny(client, hs.user)
+			return
+		}
 	}
 
 	backend, okPayload, err := m.loginBackend(ctx, hs)
@@ -244,10 +258,23 @@ func (m *MySQL) handle(ctx context.Context, raw net.Conn) {
 		}
 	}()
 
-	m.log.Info("localiam: mysql auth accepted",
-		"service", id.Service, "dbUser", hs.user, "principal", id.Principal,
-		"tokenTTLRemaining", time.Until(id.ExpiresAt).Truncate(time.Second).String())
+	if login.byPassword {
+		m.log.Info("localiam: mysql password login accepted",
+			"dbUser", hs.user, "remote", raw.RemoteAddr().String())
+	} else {
+		m.log.Info("localiam: mysql auth accepted",
+			"service", id.Service, "dbUser", hs.user, "principal", id.Principal,
+			"tokenTTLRemaining", time.Until(id.ExpiresAt).Truncate(time.Second).String())
+	}
 
+	// caching_sha2_password's client waits for the server to say the
+	// scramble matched before it reads the result.
+	if login.fastAuthOK {
+		if err := client.writePacket([]byte{myHeaderMore, mySHA2FastAuthOK}); err != nil {
+			m.log.Debug("localiam: writing fast auth", "error", err)
+			return
+		}
+	}
 	// The backend's own OK goes to the client, so the server status and any
 	// session-state tracking it carries describe the session the client really
 	// has.
@@ -263,86 +290,82 @@ func (m *MySQL) handle(ctx context.Context, raw net.Conn) {
 	m.splice(client.Conn, backend)
 }
 
+// myLogin is the outcome of the client half of a login.
+type myLogin struct {
+	// token is the RDS IAM token the client presented; empty for a password
+	// login.
+	token string
+	hs    myHandshake
+	// byPassword is a password login by the backend user (PasswordLogin),
+	// already checked.
+	byPassword bool
+	// fastAuthOK says the client used caching_sha2_password and must be told
+	// its scramble matched before the OK.
+	fastAuthOK bool
+}
+
 // authenticateClient runs the client half of the login: greeting, TLS, the
 // handshake response and, when the client did not already send one, an auth
-// switch to mysql_clear_password. It returns the token the client presented.
-// startTLS sends the greeting and upgrades the connection when the client's
-// SSLRequest asks for it. A client that does not is refused.
-func (m *MySQL) startTLS(ctx context.Context, client *myConn) bool {
+// switch to mysql_clear_password. It returns the token the client presented,
+// or a checked password login by the backend user.
+func (m *MySQL) authenticateClient(ctx context.Context, client *myConn) (myLogin, bool) {
 	scramble, err := myScramble()
 	if err != nil {
 		m.log.Error("localiam: generating scramble", "error", err)
-		return false
+		return myLogin{}, false
 	}
 	// The greeting names mysql_native_password, as RDS's does, so the switch
-	// in authenticateClient is the path every client takes unless it already
-	// asked for the cleartext plugin up front.
+	// below is the path every client takes unless it already asked for the
+	// cleartext plugin up front.
 	if err = client.writePacket(myGreeting(m.opts.ServerVersion, scramble)); err != nil {
 		m.log.Debug("localiam: writing greeting", "error", err)
-		return false
+		return myLogin{}, false
 	}
 
 	pkt, err := client.readPacket()
 	if err != nil {
 		m.log.Debug("localiam: reading handshake response", "error", err)
-		return false
+		return myLogin{}, false
 	}
 	if len(pkt) < 4 {
 		m.log.Debug("localiam: short handshake response")
-		return false
+		return myLogin{}, false
 	}
 	if binary.LittleEndian.Uint32(pkt)&myClientSSL == 0 {
-		// 🚨 Never send the switch to mysql_clear_password on a plaintext
-		// connection: that is asking the client to put its token on the wire in
-		// the clear. RDS refuses IAM auth without TLS for the same reason.
-		// Parsed only to name the user in the error; a malformed one still
-		// gets the refusal.
-		hs, perr := parseHandshakeResponse(pkt)
-		if perr != nil {
-			m.log.Debug("localiam: parsing plaintext handshake response", "error", perr)
-		}
-		m.log.Info("localiam: mysql auth rejected",
-			"dbUser", hs.user, "remote", client.RemoteAddr().String(), "reason", "client did not request TLS")
-		m.deny(client, hs.user)
-		return false
+		return m.plaintextLogin(client, pkt, scramble)
 	}
 
 	tlsConn := tls.Server(client.Conn, m.opts.TLS)
 	if err = tlsConn.HandshakeContext(ctx); err != nil {
 		m.log.Debug("localiam: mysql tls handshake", "error", err)
-		return false
+		return myLogin{}, false
 	}
 	client.Conn = tlsConn
-	return true
-}
 
-func (m *MySQL) authenticateClient(ctx context.Context, client *myConn) (myHandshake, string, bool) {
-	if !m.startTLS(ctx, client) {
-		return myHandshake{}, "", false
-	}
-
-	pkt, err := client.readPacket()
-	if err != nil {
+	if pkt, err = client.readPacket(); err != nil {
 		m.log.Debug("localiam: reading handshake response", "error", err)
-		return myHandshake{}, "", false
+		return myLogin{}, false
 	}
 	hs, err := parseHandshakeResponse(pkt)
 	if err != nil || hs.user == "" {
 		m.log.Debug("localiam: parsing handshake response", "error", err)
 		m.deny(client, hs.user)
-		return myHandshake{}, "", false
+		return myLogin{}, false
+	}
+	if m.passwordUser(hs.user) {
+		return m.passwordLogin(client, hs, scramble, true)
 	}
 	hs.flags &= myProxyCaps
 
 	if hs.plugin == myPluginClear {
-		return hs, string(bytes.TrimRight(hs.authData, "\x00")), true
+		return myLogin{hs: hs, token: string(bytes.TrimRight(hs.authData, "\x00"))}, true
 	}
 	if hs.flags&myClientPluginAuth == 0 {
 		// Without plugin auth there is no way to ask for the cleartext token.
 		m.log.Info("localiam: mysql auth rejected", "dbUser", hs.user,
 			"remote", client.RemoteAddr().String(), "reason", "client does not support plugin auth")
 		m.deny(client, hs.user)
-		return myHandshake{}, "", false
+		return myLogin{}, false
 	}
 
 	// AuthSwitchRequest: 0xFE, plugin name, plugin data. mysql_clear_password
@@ -351,14 +374,94 @@ func (m *MySQL) authenticateClient(ctx context.Context, client *myConn) (myHands
 	sw = append(sw, 0)
 	if err = client.writePacket(sw); err != nil {
 		m.log.Debug("localiam: writing auth switch", "error", err)
-		return myHandshake{}, "", false
+		return myLogin{}, false
 	}
 	resp, err := client.readPacket()
 	if err != nil {
 		m.log.Debug("localiam: reading auth switch response", "error", err)
-		return myHandshake{}, "", false
+		return myLogin{}, false
 	}
-	return hs, string(bytes.TrimRight(resp, "\x00")), true
+	return myLogin{hs: hs, token: string(bytes.TrimRight(resp, "\x00"))}, true
+}
+
+// plaintextLogin answers a client that did not ask for TLS: only the
+// password user may log in that way, as RDS's master user may.
+func (m *MySQL) plaintextLogin(client *myConn, pkt, scramble []byte) (myLogin, bool) {
+	// Parsed to name the user in the error too; a malformed one still gets
+	// the refusal.
+	hs, err := parseHandshakeResponse(pkt)
+	if err == nil && m.passwordUser(hs.user) {
+		return m.passwordLogin(client, hs, scramble, false)
+	}
+	if err != nil {
+		m.log.Debug("localiam: parsing plaintext handshake response", "error", err)
+	}
+	// 🚨 Never send the switch to mysql_clear_password on a plaintext
+	// connection: that is asking the client to put its token on the wire in
+	// the clear. RDS refuses IAM auth without TLS for the same reason.
+	m.log.Info("localiam: mysql auth rejected",
+		"dbUser", hs.user, "remote", client.RemoteAddr().String(), "reason", "client did not request TLS")
+	m.deny(client, hs.user)
+	return myLogin{}, false
+}
+
+// passwordUser reports whether user logs in by password rather than token.
+func (m *MySQL) passwordUser(user string) bool {
+	return m.opts.PasswordLogin && user != "" && user == m.opts.BackendUser
+}
+
+// passwordLogin checks the backend user's password the way mysqld would:
+// against the scramble in the greeting, for mysql_native_password or
+// caching_sha2_password, switching any other plugin to caching_sha2_password
+// (the default of current clients, which have dropped the native one). The
+// cleartext plugin is taken only over TLS.
+func (m *MySQL) passwordLogin(client *myConn, hs myHandshake, scramble []byte, overTLS bool) (myLogin, bool) {
+	hs.flags &= myProxyCaps
+	plugin, data := hs.plugin, hs.authData
+	if plugin == "" && hs.flags&myClientPluginAuth == 0 {
+		plugin = myPluginNative // a client without plugin auth answers the greeting's plugin
+	}
+	switch {
+	case plugin == myPluginNative, plugin == myPluginSHA2, plugin == myPluginClear && overTLS:
+	case hs.flags&myClientPluginAuth == 0:
+		m.log.Info("localiam: mysql auth rejected", "dbUser", hs.user,
+			"remote", client.RemoteAddr().String(), "reason", "client does not support plugin auth")
+		m.deny(client, hs.user)
+		return myLogin{}, false
+	default:
+		sw := append([]byte{myHeaderSwitch}, myPluginSHA2...)
+		sw = append(sw, 0)
+		sw = append(sw, scramble...)
+		sw = append(sw, 0)
+		if err := client.writePacket(sw); err != nil {
+			m.log.Debug("localiam: writing auth switch", "error", err)
+			return myLogin{}, false
+		}
+		resp, err := client.readPacket()
+		if err != nil {
+			m.log.Debug("localiam: reading auth switch response", "error", err)
+			return myLogin{}, false
+		}
+		plugin, data = myPluginSHA2, resp
+	}
+
+	var want []byte
+	if plugin == myPluginClear {
+		data, want = bytes.TrimRight(data, "\x00"), []byte(m.opts.BackendPassword)
+	} else {
+		var err error
+		if want, err = m.scrambleFor(plugin, scramble); err != nil {
+			m.log.Debug("localiam: password scramble", "error", err)
+			return myLogin{}, false
+		}
+	}
+	if subtle.ConstantTimeCompare(data, want) != 1 {
+		m.log.Info("localiam: mysql auth rejected", "dbUser", hs.user,
+			"remote", client.RemoteAddr().String(), "reason", "wrong password")
+		m.deny(client, hs.user)
+		return myLogin{}, false
+	}
+	return myLogin{hs: hs, byPassword: true, fastAuthOK: plugin == myPluginSHA2}, true
 }
 
 // deny sends MySQL's access-denied error, the one RDS sends for a bad IAM

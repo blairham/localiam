@@ -63,6 +63,10 @@ func runProxy(args []string) error {
 		// password is environment-only so it never shows up in a process list.
 		myBackendUser = fs.String("mysql-backend-user", envOr("LOCALIAM_MYSQL_BACKEND_USER", ""),
 			"backend user the proxy logs in as; empty uses the client's user (env: LOCALIAM_MYSQL_BACKEND_USER)")
+		// RDS keeps the master user's password login on the same endpoint once
+		// IAM auth is on; without it nothing could create the IAM users.
+		myPasswordLogin = fs.Bool("mysql-backend-user-password-login", false,
+			"let a client naming -mysql-backend-user log in with its password, as an RDS master user does")
 
 		kafkaListen  = fs.String("kafka-listen", "", "serve the Kafka proxy here, e.g. :9094")
 		kafkaBackend = fs.String("kafka-backend", envOr("LOCALIAM_KAFKA_BACKEND", "127.0.0.1:9095"),
@@ -109,6 +113,7 @@ func runProxy(args []string) error {
 		mp, err := proxy.NewMySQL(proxy.MySQLOptions{
 			Verify: v, Listen: *myListen, Backend: *myBackend, Host: *myHost, Port: *myPort,
 			BackendUser: *myBackendUser, BackendPassword: os.Getenv("LOCALIAM_MYSQL_BACKEND_PASSWORD"),
+			PasswordLogin: *myPasswordLogin,
 		})
 		if err != nil {
 			return err

@@ -132,6 +132,7 @@ Postgres replays the client's startup packet to a trust-auth backend. MySQL cann
 
 - Every capability flag that shapes a packet after login (`DEPRECATE_EOF` above all) must match on both legs, or the splice joins two sessions that disagree about the wire format. `myProxyCaps` leaves out compression and the newest flags for that reason, and the backend login fails loudly if the backend lacks one the client negotiated.
 - The auth switch to `mysql_clear_password` is **only ever sent over TLS**. A client that did not ask for TLS gets 1045 before it is asked for its token. `TestMySQLNeverAsksForTheTokenInTheClear` pins that on the wire.
+- `-mysql-backend-user-password-login` is the one exception to "every login is a token": the backend user (an RDS master user) logs in with its password, which the proxy checks against the greeting's scramble itself, so it never needs the cleartext plugin and works without TLS, as on RDS. Only that one user: anyone else naming a password still gets the token path and 1045.
 
 ## Testing
 
