@@ -12,6 +12,8 @@ notes when this file was started.
 
 ## [Unreleased]
 
+## [0.0.5] - 2026-12-17
+
 ### Added
 
 - `localiam proxy -mysql-listen`: a MySQL proxy that verifies RDS IAM tokens
@@ -27,7 +29,7 @@ notes when this file was started.
 ### Security
 
 - Built with Go 1.27.5, which fixes GO-2026-7049, GO-2026-7051 and
-  GO-2026-7052 in the standard library's `net/http` and HTTP/2.
+  GO-2026-7052 in the standard library's `net/http` and HTTP/2. (#58)
 - Built with Go 1.26.9, which fixes GO-2026-6603 to GO-2026-6617 in the
   standard library's HTTP/2 and TLS. (#13)
 
@@ -86,7 +88,8 @@ notes when this file was started.
 
 First release.
 
-[Unreleased]: https://github.com/blairham/localiam/compare/v0.0.4...HEAD
+[Unreleased]: https://github.com/blairham/localiam/compare/v0.0.5...HEAD
+[0.0.5]: https://github.com/blairham/localiam/compare/v0.0.4...v0.0.5
 [0.0.4]: https://github.com/blairham/localiam/compare/v0.0.3...v0.0.4
 [0.0.3]: https://github.com/blairham/localiam/compare/v0.0.2...v0.0.3
 [0.0.2]: https://github.com/blairham/localiam/compare/v0.0.1...v0.0.2
