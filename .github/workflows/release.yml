@@ -1,19 +1,27 @@
 name: Release
 
-# A v* tag publishes: blairham/.github's go-release.yml runs GoReleaser, which
-# pushes the archives and ghcr.io/blairham/localiam:<version> (amd64 and
-# arm64; see dockers_v2 in .goreleaser.yaml), then signs checksums.txt
-# keylessly and attests build provenance for the archives and for the image's
-# multi-arch index digest. The release notes are the tag's section of
-# CHANGELOG.md. The signing identity is go-release.yml itself; SECURITY.md
-# shows how to verify it.
+# A release is release-please's: merging its release pull request tags vX.Y.Z
+# and calls this workflow (release-please.yml), which releases through
+# blairham/.github's go-release.yml: GoReleaser pushes the archives and
+# ghcr.io/blairham/localiam:<version> (amd64 and arm64; see dockers_v2 in
+# .goreleaser.yaml), then it signs checksums.txt keylessly and attests build
+# provenance for the archives and for the image's multi-arch index digest. The
+# notes are the tag's CHANGELOG.md section, which release-please wrote. The
+# signing identity is go-release.yml itself; SECURITY.md shows how to verify it.
+#
+# Pushing a tag by hand releases nothing: there is one path to a release. Run
+# it by hand (workflow_dispatch) only to redo a release from a tag that exists,
+# or for a dry run.
 #
 # The charts are not published by a release (they stay at version 0.0.0 and
 # are installed from the repository), so no `charts` appVersion check.
 on:
-  push:
-    tags:
-      - "v*"
+  workflow_call:
+    inputs:
+      tag:
+        description: "Tag to release (e.g. v0.1.0). Must already exist."
+        required: true
+        type: string
   workflow_dispatch:
     inputs:
       tag:
@@ -31,8 +39,34 @@ permissions:
   contents: read
 
 jobs:
+  # The version is release-please's answer, not a number someone typed: the
+  # tag must be the version its manifest records at that tag, so a release can
+  # only be the bump its commits call for (CONTRIBUTING.md). A dry run
+  # builds whatever it is given and skips this.
+  version:
+    name: Version is release-please's
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: inputs.dry-run != true
+        with:
+          ref: ${{ inputs.tag }}
+          persist-credentials: false
+      - name: The tag is the version release-please recorded
+        if: inputs.dry-run != true
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          want="v$(jq -r '."."' .release-please-manifest.json)"
+          if [ "$TAG" != "$want" ]; then
+            echo "::error::the tag is $TAG but .release-please-manifest.json at it records $want; release by merging release-please's pull request"
+            exit 1
+          fi
+
   release:
     name: Release
+    needs: version
     permissions:
       contents: write # the GitHub release and its assets
       packages: write # the image on ghcr.io; GITHUB_TOKEN writes it
