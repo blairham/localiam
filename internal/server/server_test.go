@@ -7,6 +7,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -109,13 +111,19 @@ func registerAPI(t *testing.T, base string) {
 
 func elastiCacheToken(t *testing.T, user string) string {
 	t.Helper()
+	return elastiCacheTokenAs(t, accessKey, user)
+}
+
+// elastiCacheTokenAs is elastiCacheToken signed by another access key id.
+func elastiCacheTokenAs(t *testing.T, keyID, user string) string {
+	t.Helper()
 	q := url.Values{"Action": {"connect"}, "User": {user}, "X-Amz-Expires": {"900"}}
 	u := url.URL{Scheme: "https", Host: cacheGroup, Path: "/", RawQuery: q.Encode()}
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, u.String(), http.NoBody)
 	if err != nil {
 		t.Fatalf("building request: %v", err)
 	}
-	creds := aws.Credentials{AccessKeyID: accessKey, SecretAccessKey: secretKey}
+	creds := aws.Credentials{AccessKeyID: keyID, SecretAccessKey: secretKey}
 	signed, _, err := v4.NewSigner().PresignHTTP(
 		context.Background(), creds, req, emptyPayloadHash, "elasticache", region, time.Now().UTC(),
 	)
@@ -258,5 +266,90 @@ func TestAnEmptyRegistrationTokenIsRefused(t *testing.T) {
 	opts.Token = "set"
 	if _, err := server.New(opts); err != nil {
 		t.Fatalf("server.New refused a set token: %v", err)
+	}
+}
+
+// rawHandler writes each record as one line with its values as they are.
+// slog's own handlers escape a line break themselves, so under them a server
+// that did not would look right.
+type rawHandler struct{ w io.Writer }
+
+func (rawHandler) Enabled(context.Context, slog.Level) bool { return true }
+func (h rawHandler) WithAttrs([]slog.Attr) slog.Handler     { return h }
+func (h rawHandler) WithGroup(string) slog.Handler          { return h }
+
+func (h rawHandler) Handle(_ context.Context, r slog.Record) error {
+	line := r.Message
+	r.Attrs(func(a slog.Attr) bool {
+		line += " " + a.Key + "=" + a.Value.String()
+		return true
+	})
+	_, err := io.WriteString(h.w, line+"\n")
+	return err
+}
+
+// What a registration or a token says cannot break a log line, on any path a
+// verification ends in: every value they control carries a line break here
+// (CodeQL go/log-injection, #76).
+func TestARequestCannotForgeALogEntry(t *testing.T) {
+	const (
+		forged  = "x\r\nlocaliam: forged entry"
+		escaped = `x\r\nlocaliam: forged entry`
+	)
+	for name, c := range map[string]struct {
+		specs map[string]*policy.Spec
+		keyID string
+		want  string
+	}{
+		"accepted": {
+			keyID: forged,
+			want: "verification accepted store=redis service=" + escaped + " principal=" + escaped +
+				" accessKeyId=" + escaped,
+		},
+		"not permitted": {
+			keyID: forged,
+			specs: map[string]*policy.Spec{forged: {PodIdentity: &policy.PodIdentity{Permissions: &policy.Permissions{}}}},
+			want:  "not permitted store=redis service=" + escaped + " principal=" + escaped,
+		},
+		"denied": {keyID: forged + " unregistered", want: "verification denied store=redis error="},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var out bytes.Buffer
+			srv, err := server.New(server.Options{
+				Store: verify.NewStore(), Specs: c.specs, Token: regToken, Region: region,
+				Logger: slog.New(rawHandler{&out}),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ts := httptest.NewServer(srv.Handler())
+			defer ts.Close()
+			if status, _ := post(t, ts.URL+server.PathRegister, regToken, server.RegisterRequest{
+				Principal: verify.Principal{
+					AccessKeyID: forged, SecretKey: secretKey, Service: forged, ARN: forged,
+					Expiration: time.Now().UTC().Add(time.Hour),
+				},
+			}); status != http.StatusOK {
+				t.Fatalf("register: status %d", status)
+			}
+			post(t, ts.URL+server.PathVerify+"elasticache", "", server.VerifyRequest{
+				Token: elastiCacheTokenAs(t, c.keyID, cacheUser), Group: cacheGroup, User: cacheUser,
+			})
+
+			ts.Close() // both handlers are done with out
+			got := out.String()
+			lines := strings.Split(strings.TrimSuffix(got, "\n"), "\n")
+			if len(lines) != 2 {
+				t.Fatalf("a request broke a log line, want 2 lines:\n%s", got)
+			}
+			if want := "registered credential service=" + escaped + " accessKeyId=" + escaped; !strings.Contains(
+				lines[0], want,
+			) {
+				t.Errorf("registration logged %q, want %q", lines[0], want)
+			}
+			if !strings.Contains(lines[1], c.want) || !strings.Contains(lines[1], escaped) {
+				t.Errorf("verification logged %q, want %q", lines[1], c.want)
+			}
+		})
 	}
 }

@@ -194,7 +194,7 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 	s.opts.Store.Add(req.Principal)
 	s.opts.Store.Sweep(s.now())
 	s.log.Info("localiam: registered credential",
-		"service", req.Principal.Service, "accessKeyId", req.Principal.AccessKeyID)
+		"service", escaped(req.Principal.Service), "accessKeyId", escaped(req.Principal.AccessKeyID))
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
@@ -298,7 +298,7 @@ func (s *Server) decide(
 	store string, res verify.Result, err error, allowed func(*policy.Spec) bool,
 ) (verify.Result, error) {
 	if err != nil {
-		s.log.Info("localiam: verification denied", "store", store, "error", err)
+		s.log.Info("localiam: verification denied", "store", store, "error", escaped(err.Error()))
 		return verify.Result{}, err
 	}
 	if specs := s.currentSpecs(); specs != nil {
@@ -308,7 +308,7 @@ func (s *Server) decide(
 		}
 		if !allowed(spec) {
 			s.log.Info("localiam: authenticated but not permitted",
-				"store", store, "service", res.Service, "principal", res.Principal)
+				"store", store, "service", escaped(res.Service), "principal", escaped(res.Principal))
 			return verify.Result{}, fmt.Errorf("localiam: %s is authenticated but not permitted", res.Service)
 		}
 	}
@@ -321,12 +321,20 @@ func (s *Server) decide(
 	// repeated lines is the signature of a workload that is NOT refreshing.
 	s.log.Info("localiam: verification accepted",
 		"store", store,
-		"service", res.Service,
-		"principal", res.Principal,
-		"accessKeyId", res.AccessKeyID,
+		"service", escaped(res.Service),
+		"principal", escaped(res.Principal),
+		"accessKeyId", escaped(res.AccessKeyID),
 		"tokenTTLRemaining", time.Until(res.ExpiresAt).Truncate(time.Second).String(),
 	)
 	return res, nil
+}
+
+// escaped is s with its line breaks written as \n and \r: what a request or a
+// token says goes into the log this way, so it cannot forge an entry whatever
+// handler Options.Logger has. Not %q: slog's handlers quote a value again, and
+// an ordinary name should stay greppable.
+func escaped(s string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(s, "\n", `\n`), "\r", `\r`)
 }
 
 // writeVerify writes a verdict. A rejected token is a 200 with ok:false, not
