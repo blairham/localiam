@@ -90,7 +90,9 @@ type MySQLOptions struct {
 	Logger *slog.Logger
 	// TLS is the certificate presented to clients. Nil generates a self-signed
 	// one, for the same reason as the Postgres proxy: IAM clients run with
-	// tls=skip-verify or ssl-mode=REQUIRED, which encrypt without verifying.
+	// tls=skip-verify or ssl-mode=REQUIRED, which encrypt without verifying. A
+	// client that verifies the RDS CA needs one from a CA it trusts
+	// (TLSFromFiles).
 	TLS *tls.Config
 	// Listen is the address clients connect to, e.g. ":3306".
 	Listen string

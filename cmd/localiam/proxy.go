@@ -67,6 +67,9 @@ func runProxy(args []string) error {
 		// IAM auth is on; without it nothing could create the IAM users.
 		myPasswordLogin = fs.Bool("mysql-backend-user-password-login", false,
 			"let a client naming -mysql-backend-user log in with its password, as an RDS master user does")
+		myCert = fs.String("mysql-tls-cert", "",
+			"PEM certificate presented to MySQL clients; empty generates a self-signed one")
+		myKey = fs.String("mysql-tls-key", "", "PEM private key for -mysql-tls-cert")
 
 		kafkaListen  = fs.String("kafka-listen", "", "serve the Kafka proxy here, e.g. :9094")
 		kafkaBackend = fs.String("kafka-backend", envOr("LOCALIAM_KAFKA_BACKEND", "127.0.0.1:9095"),
@@ -110,7 +113,12 @@ func runProxy(args []string) error {
 	}
 
 	if *myListen != "" {
+		myTLS, err := mysqlTLS(*myCert, *myKey)
+		if err != nil {
+			return err
+		}
 		mp, err := proxy.NewMySQL(proxy.MySQLOptions{
+			TLS:    myTLS,
 			Verify: v, Listen: *myListen, Backend: *myBackend, Host: *myHost, Port: *myPort,
 			BackendUser: *myBackendUser, BackendPassword: os.Getenv("LOCALIAM_MYSQL_BACKEND_PASSWORD"),
 			PasswordLogin: *myPasswordLogin,
@@ -143,6 +151,15 @@ func runProxy(args []string) error {
 	slog.Info("localiam proxy sidecar running", "verifier", *verifyURL,
 		"postgres", *pgListen, "mysql", *myListen, "kafka", *kafkaListen, "redis", *redisListen)
 	return <-errCh
+}
+
+// mysqlTLS is the certificate MySQL clients are shown: the operator's, with
+// its renewals, or nil for a self-signed one.
+func mysqlTLS(certFile, keyFile string) (*tls.Config, error) {
+	if certFile == "" && keyFile == "" {
+		return nil, nil //nolint:nilnil // nil is NewMySQL's "generate one"
+	}
+	return proxy.TLSFromFiles(certFile, keyFile, nil)
 }
 
 // kafkaGate is what the Kafka terminator needs from its verifier: authenticate
