@@ -4,7 +4,7 @@ Guidance for AI coding agents (Claude Code, Cursor, Copilot, Codex, OpenCode, �
 
 ## Project Overview
 
-**LocalIAM** (`localiam`) verifies the AWS SigV4-presigned tokens services present as data-plane credentials, so a local cluster can run Redis, Postgres and Kafka with the **same IAM auth path AWS enforces** instead of plaintext.
+**LocalIAM** (`localiam`) verifies the AWS SigV4-presigned tokens services present as data-plane credentials, so a local cluster can run Redis, Postgres, MySQL and Kafka with the **same IAM auth path AWS enforces** instead of plaintext.
 
 - Module path: `github.com/blairham/localiam`
 - Go 1.27
@@ -50,7 +50,7 @@ verify/                    PUBLIC — the verifier: identity, expiry, scope, sig
 internal/                  everything else; promoting out of internal is non-breaking, demoting is not
   issuer/                  the per-pod sidecar: the EKS Pod Identity agent contract
   policy/                  reads podIdentity.permissions from a per-service spec YAML
-  proxy/                   auth termination in front of a store (resp, redis, postgres, kafka)
+  proxy/                   auth termination in front of a store (resp, redis, postgres, mysql, kafka)
   server/                  the central half: credential registration + verify/authorize API
   client/                  verifier client for a REMOTE localiam server
   shell/                   the gated diagnostic shell (github.com/blairham/sh behind a deny-by-default policy)
@@ -126,6 +126,13 @@ Same SigV4 signature, different wrapper. A broker adapter that handles only one 
 
 The Kafka terminator is a **Go proxy in front of the brokers**, not a Java broker callback and not a client sidecar: see `docs/rfcs/0002-kafka-auth-termination.md`, which also explains how pointing `KAFKA_ADVERTISED_LISTENERS` at the proxy sidesteps Metadata rewriting entirely.
 
+## 🚨 The MySQL proxy runs two logins and splices them
+
+Postgres replays the client's startup packet to a trust-auth backend. MySQL cannot: the client's handshake response answers the **proxy's** scramble and carries the token, so the proxy logs in to the backend itself with the store's own credentials (`-mysql-backend-user`, `LOCALIAM_MYSQL_BACKEND_PASSWORD`) and forwards the backend's OK. Two things follow:
+
+- Every capability flag that shapes a packet after login (`DEPRECATE_EOF` above all) must match on both legs, or the splice joins two sessions that disagree about the wire format. `myProxyCaps` leaves out compression and the newest flags for that reason, and the backend login fails loudly if the backend lacks one the client negotiated.
+- The auth switch to `mysql_clear_password` is **only ever sent over TLS**. A client that did not ask for TLS gets 1045 before it is asked for its token. `TestMySQLNeverAsksForTheTokenInTheClear` pins that on the wire.
+
 ## Testing
 
 `go test -race ./...` — CI runs it; locally, narrow with `-run` to the package you touched. Two tiers, and the distinction matters:
@@ -141,6 +148,7 @@ Test-only, and deliberately so — the verifier itself has no non-stdlib imports
 
 - `github.com/aws/aws-sdk-go-v2` — the presigner, the **RDS signer** (`feature/rds/auth`, the function pgx-based services call) and the **container credentials provider** (`credentials/endpointcreds`, the one a Pod Identity pod uses), all for cross-check vectors.
 - `github.com/twmb/franz-go` — `sasl/aws`, to mint `AWS_MSK_IAM` cross-check vectors.
+- `github.com/go-sql-driver/mysql` — the real MySQL client, driving the MySQL proxy through the auth switch to `mysql_clear_password` (`mysql_test.go`). `TestMySQLAgainstARealServer` runs it against a real `mysql:8.4` only when `LOCALIAM_MYSQL_E2E_ADDR` is set; its doc comment has the `docker run`.
 - `github.com/twmb/franz-go/pkg/kfake` — an in-process Kafka broker, so the Kafka proxy's per-topic authorization is tested end to end with a real client (`kafka_authz_test.go`).
 
 Non-test dependencies are `go.yaml.in/yaml/v3` (policy — the maintained successor to the archived `gopkg.in/yaml.v3`), `github.com/blairham/sh` (the gated shell) and stdlib. `verify` itself has **no** non-stdlib imports, by the independence rule.

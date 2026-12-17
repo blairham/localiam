@@ -2,7 +2,7 @@
 
 ## What localiam is, and is not
 
-localiam is a **test tool**. It makes local Redis, Postgres and Kafka demand
+localiam is a **test tool**. It makes local Redis, Postgres, MySQL and Kafka demand
 AWS IAM data-plane credentials so that credential-handling bugs fail on a
 laptop instead of after deploy.
 
@@ -18,7 +18,8 @@ It is **not** an authentication system for anything you care about:
   without it.
 - The proxies splice traffic to backends that run with authentication
   **disabled** (`POSTGRES_HOST_AUTH_METHOD=trust`, a password-less Redis,
-  a PLAINTEXT Kafka listener). The backends must never be reachable except
+  a PLAINTEXT Kafka listener), or, for MySQL, with one backend password the
+  proxy holds in its environment. The backends must never be reachable except
   through the proxy.
 - `localiam gen-certs` writes a private key to disk for a throwaway CA.
 - With `LOCALIAM_SHELL_TOKEN` set, `localiam server` mounts `POST /debug/sh`, a

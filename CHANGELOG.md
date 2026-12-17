@@ -12,6 +12,14 @@ notes when this file was started.
 
 ## [Unreleased]
 
+### Added
+
+- `localiam proxy -mysql-listen`: a MySQL proxy that verifies RDS IAM tokens
+  sent through `mysql_clear_password`, over TLS only, and refuses a bad one
+  with MySQL's access-denied error (1045). It logs in to the backend with
+  the store's own credentials (`-mysql-backend-user`,
+  `LOCALIAM_MYSQL_BACKEND_PASSWORD`). (#55)
+
 ### Security
 
 - Built with Go 1.27.5, which fixes GO-2026-7049, GO-2026-7051 and

@@ -8,7 +8,7 @@
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
 **LocalIAM** verifies the AWS SigV4-presigned tokens services present as
-data-plane credentials, so a local cluster can run Redis, Postgres and Kafka with
+data-plane credentials, so a local cluster can run Redis, Postgres, MySQL and Kafka with
 the **same IAM auth path AWS enforces** instead of plaintext.
 
 Consumed as a **container**, not a Go module — an agent sidecar in each
@@ -35,6 +35,7 @@ on a laptop — `TestAnExpiredTokenIsRejected` is that bug, executable.
 |---|---|---|
 | Redis | ElastiCache `connect` token as AUTH password | `verify.ElastiCache` |
 | Postgres | RDS `connect` token as password | `verify.RDS` |
+| MySQL | RDS `connect` token through `mysql_clear_password`, over TLS | `verify.RDS` |
 | Kafka (.NET) | SASL/**OAUTHBEARER**, base64url presigned URL | `verify.MSKOAuthBearer` |
 | Kafka (Go) | SASL/**AWS_MSK_IAM**, JSON envelope | `verify.MSKAWSMSKIAM` |
 
@@ -71,7 +72,7 @@ One binary, one image; the subcommand picks the role:
 |---|---|---|
 | agent | `localiam agent` | a sidecar container in every workload pod, serving the EKS Pod Identity contract on loopback, so the workload's **unchanged** SDK mints its own tokens |
 | server | `localiam server` | one Deployment: holds every issued credential, answers verification, applies per-service [policy](docs/reference/policy.md) |
-| proxy | `localiam proxy` | a sidecar container in each store's pod, in front of a Redis, Postgres or Kafka running with auth disabled |
+| proxy | `localiam proxy` | a sidecar container in each store's pod, in front of a Redis, Postgres, MySQL or Kafka running with auth disabled (MySQL: a backend account only the proxy knows) |
 | — | `localiam gen-certs` | once, to make a CA and keypair for the Kafka proxy's TLS |
 
 The image is published as `ghcr.io/blairham/localiam:<version>` for

@@ -29,7 +29,7 @@ import (
 	"time"
 )
 
-const usage = `localiam — local AWS IAM auth for Redis, Postgres and Kafka
+const usage = `localiam — local AWS IAM auth for Redis, Postgres, MySQL and Kafka
 
 usage:
   localiam agent     [flags]   run the per-pod credential sidecar

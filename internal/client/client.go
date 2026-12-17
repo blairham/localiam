@@ -50,7 +50,7 @@ func New(baseURL string) *Verifier {
 	}
 }
 
-// VerifyRDS implements proxy.PostgresVerifier.
+// VerifyRDS implements proxy.RDSVerifier.
 func (v *Verifier) VerifyRDS(
 	ctx context.Context, token, host string, port int, dbUser string,
 ) (proxy.Identity, error) {
