@@ -38,11 +38,41 @@ func (p Principal) Expired(now time.Time) bool {
 type Store struct {
 	by       map[string]Principal
 	sessions *SessionKey
-	mu       sync.RWMutex
+	// preloaded are the access keys ReplacePreloaded put here, which its next
+	// call may take away again; a key Add put here is never one of them.
+	preloaded map[string]bool
+	mu        sync.RWMutex
 }
 
 // NewStore returns an empty store.
-func NewStore() *Store { return &Store{by: make(map[string]Principal)} }
+func NewStore() *Store {
+	return &Store{by: make(map[string]Principal), preloaded: make(map[string]bool)}
+}
+
+// ReplacePreloaded makes ps the store's preloaded principals: those a previous
+// call preloaded and ps no longer holds are removed, and every one of ps is
+// added or replaced. Principals Add registered are kept, so re-reading a
+// principals file never drops a credential an agent registered.
+//
+// The swap is one critical section: a lookup sees the old set or the new one,
+// never a service whose principal was removed and not yet re-added.
+func (s *Store) ReplacePreloaded(ps []Principal) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	next := make(map[string]bool, len(ps))
+	for _, p := range ps {
+		next[p.AccessKeyID] = true
+	}
+	for k := range s.preloaded {
+		if !next[k] {
+			delete(s.by, k)
+		}
+	}
+	for _, p := range ps {
+		s.by[p.AccessKeyID] = p
+	}
+	s.preloaded = next
+}
 
 // Add registers or replaces a principal.
 func (s *Store) Add(p Principal) {
@@ -153,16 +183,28 @@ func LoadStore(path string) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("reading principals: %w", err)
 	}
-	var ps []Principal
-	if err := json.Unmarshal(raw, &ps); err != nil {
+	ps, err := ParsePrincipals(raw)
+	if err != nil {
 		return nil, fmt.Errorf("parsing principals %s: %w", path, err)
 	}
 	s := NewStore()
 	for _, p := range ps {
-		if p.AccessKeyID == "" || p.SecretKey == "" {
-			return nil, fmt.Errorf("principal %q: accessKeyId and secretKey are required", p.ARN)
-		}
 		s.Add(p)
 	}
 	return s, nil
+}
+
+// ParsePrincipals reads a principals file's content: a JSON array of
+// principals, each with an access key and a secret.
+func ParsePrincipals(raw []byte) ([]Principal, error) {
+	var ps []Principal
+	if err := json.Unmarshal(raw, &ps); err != nil {
+		return nil, err
+	}
+	for _, p := range ps {
+		if p.AccessKeyID == "" || p.SecretKey == "" {
+			return nil, fmt.Errorf("principal %q: accessKeyId and secretKey are required", p.ARN)
+		}
+	}
+	return ps, nil
 }

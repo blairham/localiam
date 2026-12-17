@@ -12,8 +12,8 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
-	"github.com/blairham/localiam/internal/policy"
 	"github.com/blairham/localiam/internal/proxy"
 	"github.com/blairham/localiam/internal/server"
 	"github.com/blairham/localiam/internal/shell"
@@ -98,6 +98,7 @@ type serverFlags struct {
 	sessionKey   string
 	sessionIss   string
 	pgPort       int
+	reload       time.Duration
 }
 
 func parseServerFlags(args []string) (serverFlags, error) {
@@ -121,6 +122,10 @@ func parseServerFlags(args []string) (serverFlags, error) {
 			"registered (SeaweedFS's stateless STS session format; see verify.SessionKey)")
 	fs.StringVar(&f.sessionIss, "session-issuer", "",
 		"the issuer a session token must name (required with -session-key-file)")
+
+	fs.DurationVar(&f.reload, "reload-interval", 0,
+		"re-read -principals, -specs and -session-key-file this often and take up a change without a restart; "+
+			"GET /v1/config answers the SHA-256 of each file held (0 reads them once, at start)")
 
 	fs.StringVar(&f.stsListen, "sts-listen", "",
 		"also serve the STS Query API (GetCallerIdentity) over the principals on this address, "+
@@ -162,18 +167,9 @@ func runServer(args []string) error {
 	}
 
 	// A nil spec map means "authenticate only"; an EMPTY one would deny every
-	// service. The distinction is load-bearing in server.New, so it is kept here
-	// rather than hidden behind a helper that returns nil, nil.
-	var loaded map[string]*policy.Spec
-	if f.specs == "" {
-		slog.Warn("localiam: no service specs loaded — every authenticated identity is permitted")
-	} else {
-		if loaded, err = policy.LoadDir(f.specs); err != nil {
-			return err
-		}
-		slog.Info("localiam: loaded service policies", "count", len(loaded), "dir", f.specs)
-	}
-
+	// service. The distinction is load-bearing in server.New, so configFiles.parse
+	// keeps it: no -specs is nil, an empty directory is an empty map.
+	//
 	// Bootstrap principals exist for one reason: a pod's INIT containers run to
 	// completion BEFORE any regular container starts, so a credential agent that
 	// is a sidecar is not listening yet when an init step needs AWS credentials.
@@ -185,16 +181,21 @@ func runServer(args []string) error {
 	// restartPolicy: Always, Kubernetes 1.29+), which starts before other init
 	// containers and keeps running. That is a change to how the cluster renders its
 	// pods, not one this repo can make.
-	store, err := loadPrincipals(f.principals)
+	files := configFiles{principals: f.principals, specs: f.specs, sessionKey: f.sessionKey, issuer: f.sessionIss}
+	snap, cfg, err := (&reloader{files: files}).load()
 	if err != nil {
 		return err
 	}
+	if cfg.specs == nil {
+		slog.Warn("localiam: no service specs loaded — every authenticated identity is permitted")
+	} else {
+		slog.Info("localiam: loaded service policies", "count", len(cfg.specs), "dir", f.specs)
+	}
+	store := verify.NewStore()
+	if f.principals != "" {
+		slog.Info("localiam: preloaded bootstrap principals", "count", len(cfg.principals))
+	}
 	if f.sessionKey != "" {
-		key, keyErr := verify.LoadSessionKey(f.sessionKey, f.sessionIss)
-		if keyErr != nil {
-			return keyErr
-		}
-		store.SetSessionKey(key)
 		slog.Info("localiam: verifying session tokens", "issuer", f.sessionIss)
 	}
 
@@ -205,14 +206,20 @@ func runServer(args []string) error {
 	}
 
 	srv, err := server.New(
-		server.Options{Store: store, Specs: loaded, Token: f.token, Region: f.region},
+		server.Options{Store: store, Specs: cfg.specs, Token: f.token, Region: f.region},
 	)
 	if err != nil {
 		return err
 	}
+	rl := &reloader{files: files, store: store, srv: srv, now: time.Now}
+	rl.apply(snap, cfg)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if f.reload > 0 {
+		slog.Info("localiam: reloading the configuration files", "every", f.reload)
+		go rl.run(ctx, f.reload)
+	}
 
 	// One slot per goroutine that can send, so none blocks after the first error.
 	errCh := make(chan error, 5)
@@ -264,24 +271,6 @@ func startProxies(ctx context.Context, f serverFlags, v localVerifier, errCh cha
 		go func() { errCh <- rp.ListenAndServe(ctx) }()
 	}
 	return nil
-}
-
-// loadPrincipals builds the credential store, preloaded with the bootstrap
-// principals in path when one is named.
-func loadPrincipals(path string) (*verify.Store, error) {
-	store := verify.NewStore()
-	if path == "" {
-		return store, nil
-	}
-	loaded, err := verify.LoadStore(path)
-	if err != nil {
-		return nil, err
-	}
-	for _, p := range loaded.All() {
-		store.Add(p)
-	}
-	slog.Info("localiam: preloaded bootstrap principals", "count", store.Len())
-	return store, nil
 }
 
 // withShell mounts the gated shell beside the API. It mounts only when

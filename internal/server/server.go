@@ -28,6 +28,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/blairham/localiam/internal/policy"
@@ -44,7 +45,24 @@ const (
 	PathVerify    = "/v1/verify/"
 	PathAuthorize = "/v1/authorize"
 	PathHealth    = "/healthz"
+	// PathConfig answers which configuration the server holds (ConfigState).
+	PathConfig = "/v1/config"
 )
+
+// ConfigState is the configuration the server holds: what PathConfig answers,
+// so whoever changed a file can tell when the server has taken it up.
+type ConfigState struct {
+	// LoadedAt is when the files were last taken up.
+	LoadedAt time.Time `json:"loadedAt"`
+	// Files maps each file the configuration came from to "sha256:" and the
+	// hex SHA-256 of the exact bytes the server holds.
+	Files map[string]string `json:"files"`
+	// Error is the last reload's failure, when the files on disk could not be
+	// taken up; the server then keeps holding what Files names.
+	Error string `json:"error,omitempty"`
+	// Reloads counts the reloads that took up a change.
+	Reloads int `json:"reloads"`
+}
 
 // Options configures a Server.
 type Options struct {
@@ -64,6 +82,40 @@ type Server struct {
 	now  func() time.Time
 	log  *slog.Logger
 	opts Options
+	// specs replaces opts.Specs once New has run: SetSpecs swaps it. Nil
+	// still means authenticate only.
+	specs map[string]*policy.Spec
+	state ConfigState
+	mu    sync.RWMutex
+}
+
+// SetSpecs replaces the service specs, as a reload of the spec directory
+// does. A nil map means authenticate only, as in Options.
+func (s *Server) SetSpecs(specs map[string]*policy.Spec) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.specs = specs
+}
+
+// currentSpecs is the spec map decisions are made with.
+func (s *Server) currentSpecs() map[string]*policy.Spec {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.specs
+}
+
+// SetConfigState records the configuration the server now holds.
+func (s *Server) SetConfigState(st ConfigState) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.state = st
+}
+
+// configState is what SetConfigState last recorded.
+func (s *Server) configState() ConfigState {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.state
 }
 
 // New builds a Server.
@@ -85,7 +137,7 @@ func New(opts Options) (*Server, error) {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Server{opts: opts, now: now, log: log}, nil
+	return &Server{opts: opts, now: now, log: log, specs: opts.Specs}, nil
 }
 
 // Handler returns the routed HTTP handler.
@@ -93,6 +145,10 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+PathHealth, func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "credentials": s.opts.Store.Len()})
+	})
+	// Hashes only: the files hold secrets, their digests do not.
+	mux.HandleFunc("GET "+PathConfig, func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, s.configState())
 	})
 	mux.HandleFunc("POST "+PathRegister, s.handleRegister)
 	mux.HandleFunc("POST "+PathVerify+"elasticache", s.handleVerifyElastiCache)
@@ -245,8 +301,8 @@ func (s *Server) decide(
 		s.log.Info("localiam: verification denied", "store", store, "error", err)
 		return verify.Result{}, err
 	}
-	if s.opts.Specs != nil {
-		spec, ok := s.opts.Specs[res.Service]
+	if specs := s.currentSpecs(); specs != nil {
+		spec, ok := specs[res.Service]
 		if !ok {
 			return verify.Result{}, fmt.Errorf("localiam: no service spec for %q", res.Service)
 		}
@@ -327,10 +383,11 @@ func (s *Server) Authorize(
 	_ context.Context,
 	service, action, resource string,
 ) (allowed bool, reason string, err error) {
-	if s.opts.Specs == nil {
+	specs := s.currentSpecs()
+	if specs == nil {
 		return true, "no specs loaded", nil
 	}
-	spec, found := s.opts.Specs[service]
+	spec, found := specs[service]
 	if !found {
 		return false, "no service spec for " + service, nil
 	}

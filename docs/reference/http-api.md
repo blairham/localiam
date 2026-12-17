@@ -2,7 +2,8 @@
 
 `localiam server` serves JSON over plain HTTP on `-listen` (default `:8080`).
 Proxies run with `localiam proxy` call it to verify tokens; agents call it to
-register credentials. Everything is `POST` with a JSON body except `/healthz`.
+register credentials. Everything is `POST` with a JSON body except `/healthz`
+and `/v1/config`.
 
 A rejected token is **not** an HTTP error: verification answers `200` with
 `"ok": false` and the reason in `error`. `400` means the request itself was
@@ -15,6 +16,19 @@ malformed; `401` means a registration without the right bearer token.
 ```
 
 `credentials` is how many registered credentials the store holds right now.
+
+## `GET /v1/config`
+
+```json
+{"loadedAt": "2026-12-17T18:00:00Z", "files": {"/etc/localiam/principals.json": "sha256:5e1c...", "/etc/localiam/specs/app.api.yaml": "sha256:9a0b..."}, "reloads": 2}
+```
+
+The configuration files the server holds (`-principals`, each `-specs` file,
+`-session-key-file`), each with the SHA-256 of the exact bytes held: compare
+one with the file you wrote to know the server has taken it up. `reloads` counts
+the changes `-reload-interval` took up; `error`, when present, is why the files
+on disk were last refused (the server keeps holding what `files` names). See
+[Reloading the configuration](cli.md#reloading-the-configuration).
 
 ## `POST /v1/credentials/register`
 

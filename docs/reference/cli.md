@@ -56,6 +56,8 @@ The central verifier: holds every registered credential and answers the
 | `-token` | | | Bearer token agents must present to register. **Required** — the server refuses to start without one. |
 | `-specs` | | | Directory of service spec `*.yaml` files to enforce. Empty means authenticate only, never authorize. See [Policy](policy.md). |
 | `-principals` | | | JSON file of bootstrap principals to preload — for init containers that run before any sidecar is up. See [Bootstrap principals](#bootstrap-principals). |
+| `-session-key-file` / `-session-issuer` | | | A base64 signing key, and the issuer its session tokens must name: credentials whose session token it signed verify without being registered. |
+| `-reload-interval` | | `0` | Re-read `-principals`, `-specs` and `-session-key-file` this often and take up a change without a restart. See [Reloading the configuration](#reloading-the-configuration). `0` reads them once, at start. |
 | `-sts-listen` | | | Also serve the [STS stand-in](#the-sts-stand-in) here, e.g. `:8081`. Empty disables it. |
 | `-redis-proxy-listen` | | | Also run the Redis proxy here, e.g. `:6379`. Empty disables it. |
 | `-redis-backend` | | | The real Redis the proxy fronts. |
@@ -67,6 +69,27 @@ The central verifier: holds every registered credential and answers the
 | `-kafka-proxy-listen` | | | Also run the Kafka proxy here, e.g. `:9094`. |
 | `-kafka-backend` | `LOCALIAM_KAFKA_BACKEND` | | The real broker's PLAINTEXT listener. |
 | `-kafka-tls-cert` / `-kafka-tls-key` | | | PEM keypair presented to Kafka clients. |
+
+### Reloading the configuration
+
+With `-reload-interval`, the server re-reads its files on that period and, when
+any changed, takes the change up whole: the preloaded principals are replaced
+(a principal an agent registered is kept), the specs are replaced, and the
+session key is replaced. A change that does not parse is refused whole and the
+server keeps what it held, so a half-written update never replaces a working
+configuration. This is what a Kubernetes Secret volume needs: the kubelet
+updates the files in place, and a server that read them only at start would
+need a restart for every change.
+
+`GET /v1/config` answers what the server holds, so whoever changed the files can
+tell when it has taken them up: each file's path and the SHA-256 of the exact
+bytes held, the time and count of reloads, and the last reload's error when the
+files on disk could not be taken up. Digests only; the files' content is never
+served.
+
+```json
+{"loadedAt": "2026-12-17T18:00:00Z", "files": {"/etc/localiam/principals.json": "sha256:5e1c..."}, "reloads": 2}
+```
 
 | Env | Meaning |
 |---|---|
