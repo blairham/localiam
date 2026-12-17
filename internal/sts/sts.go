@@ -117,7 +117,8 @@ func queryParams(r *http.Request, body []byte) (url.Values, error) {
 }
 
 // errorFor maps a verification failure onto the error AWS STS answers with.
-// The codes and messages are AWS's own, because clients branch on the code:
+// The codes and messages are AWS's own (InvalidClientTokenId's, without a
+// closing period, as real STS answered it on 2026-12-17), because clients branch on the code:
 // the AWS CLI prints it, and the SDKs raise a typed error from it.
 func errorFor(err error) (status int, code, msg string) {
 	switch {
@@ -126,7 +127,7 @@ func errorFor(err error) (status int, code, msg string) {
 	case errors.Is(err, verify.ErrIncompleteSignature), errors.Is(err, verify.ErrMalformed):
 		return http.StatusBadRequest, "IncompleteSignature", "The request signature does not conform to AWS standards."
 	case errors.Is(err, verify.ErrUnknownKey), errors.Is(err, verify.ErrSessionMismatch):
-		return http.StatusForbidden, "InvalidClientTokenId", "The security token included in the request is invalid."
+		return http.StatusForbidden, "InvalidClientTokenId", "The security token included in the request is invalid"
 	case errors.Is(err, verify.ErrCredExpired):
 		return http.StatusForbidden, "ExpiredToken", "The security token included in the request is expired"
 	case errors.Is(err, verify.ErrExpired):
