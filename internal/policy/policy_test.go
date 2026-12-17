@@ -158,3 +158,28 @@ func TestLoadDirReadsEverySpec(t *testing.T) {
 		}
 	}
 }
+
+// TestOneRoleMayHoldSeveralDbUsers: an rds-db:connect policy may name several
+// users, and the role may connect as each of them and no other.
+func TestOneRoleMayHoldSeveralDbUsers(t *testing.T) {
+	t.Parallel()
+	s, err := policy.Parse("multi.yaml", []byte(`
+podIdentity:
+  permissions:
+    rds:
+      dbUsers: [orders_app, orders_migrator]
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, u := range []string{"orders_app", "orders_migrator"} {
+		if !s.MayConnectPostgresAs(u) {
+			t.Errorf("%s is listed and should be allowed", u)
+		}
+	}
+	for _, u := range []string{"billing_app", ""} {
+		if s.MayConnectPostgresAs(u) {
+			t.Errorf("%q is not listed and must be denied", u)
+		}
+	}
+}

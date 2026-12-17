@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"flag"
 	"fmt"
@@ -53,20 +54,18 @@ func runProxy(args []string) error {
 
 		myListen  = fs.String("mysql-listen", "", "serve the MySQL proxy here, e.g. :3306")
 		myBackend = fs.String("mysql-backend", envOr("LOCALIAM_MYSQL_BACKEND", "127.0.0.1:3307"),
-			"the real MySQL, normally on loopback in this pod")
+			"the real MySQL's TCP address, normally on loopback in this pod; clients without TLS are logged in through it")
+		mySocket = fs.String("mysql-backend-socket",
+			envOr("LOCALIAM_MYSQL_BACKEND_SOCKET", "/var/run/mysqld/mysqld.sock"),
+			"the real MySQL's Unix socket, shared with this container; IAM users are logged in over it")
+		myOSUser = fs.String("mysql-backend-os-user", envOr("LOCALIAM_MYSQL_BACKEND_OS_USER", "mysql"),
+			"the OS user this process runs as, by its name where mysqld runs; IAM users are auth_socket accounts AS it")
+		myBackendCA = fs.String("mysql-backend-ca", "",
+			"PEM CA of mysqld's own certificate, for localhost; set, the socket carries TLS, as REQUIRE SSL needs")
 		myHost = fs.String("mysql-host", envOr("LOCALIAM_MYSQL_HOST", "mysql"),
 			"hostname the RDS token is signed against (env: LOCALIAM_MYSQL_HOST)")
 		myPort = fs.Int("mysql-port", envOrInt("LOCALIAM_MYSQL_PORT", 3306),
 			"port the RDS token is signed against (env: LOCALIAM_MYSQL_PORT)")
-		// Unlike Postgres, MySQL cannot take the client's login verbatim (it
-		// answers the proxy's scramble), so the proxy logs in itself. The
-		// password is environment-only so it never shows up in a process list.
-		myBackendUser = fs.String("mysql-backend-user", envOr("LOCALIAM_MYSQL_BACKEND_USER", ""),
-			"backend user the proxy logs in as; empty uses the client's user (env: LOCALIAM_MYSQL_BACKEND_USER)")
-		// RDS keeps the master user's password login on the same endpoint once
-		// IAM auth is on; without it nothing could create the IAM users.
-		myPasswordLogin = fs.Bool("mysql-backend-user-password-login", false,
-			"let a client naming -mysql-backend-user log in with its password, as an RDS master user does")
 		myCert = fs.String("mysql-tls-cert", "",
 			"PEM certificate presented to MySQL clients; empty generates a self-signed one")
 		myKey = fs.String("mysql-tls-key", "", "PEM private key for -mysql-tls-cert")
@@ -117,11 +116,14 @@ func runProxy(args []string) error {
 		if err != nil {
 			return err
 		}
+		backendTLS, err := mysqlBackendTLS(*myBackendCA)
+		if err != nil {
+			return err
+		}
 		mp, err := proxy.NewMySQL(proxy.MySQLOptions{
 			TLS:    myTLS,
 			Verify: v, Listen: *myListen, Backend: *myBackend, Host: *myHost, Port: *myPort,
-			BackendUser: *myBackendUser, BackendPassword: os.Getenv("LOCALIAM_MYSQL_BACKEND_PASSWORD"),
-			PasswordLogin: *myPasswordLogin,
+			BackendSocket: *mySocket, BackendOSUser: *myOSUser, BackendTLS: backendTLS,
 		})
 		if err != nil {
 			return err
@@ -160,6 +162,23 @@ func mysqlTLS(certFile, keyFile string) (*tls.Config, error) {
 		return nil, nil //nolint:nilnil // nil is NewMySQL's "generate one"
 	}
 	return proxy.TLSFromFiles(certFile, keyFile, nil)
+}
+
+// mysqlBackendTLS verifies mysqld's own certificate against the CA in file. The
+// name is localhost because the server is at the other end of a local socket.
+func mysqlBackendTLS(file string) (*tls.Config, error) {
+	if file == "" {
+		return nil, nil //nolint:nilnil // nil is "no TLS over the socket"
+	}
+	pem, err := os.ReadFile(file) //nolint:gosec // operator-provided path
+	if err != nil {
+		return nil, fmt.Errorf("mysql backend ca: %w", err)
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(pem) {
+		return nil, fmt.Errorf("mysql backend ca: no certificate in %s", file)
+	}
+	return &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: pool, ServerName: "localhost"}, nil
 }
 
 // kafkaGate is what the Kafka terminator needs from its verifier: authenticate

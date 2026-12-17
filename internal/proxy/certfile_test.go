@@ -70,7 +70,7 @@ func TestMySQLServesTheCertificateOnDisk(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	addr, _ := myHarness(t, myHarnessOpts{backendPass: myStorePassword, tls: cfg})
+	addr, _ := myHarness(t, myHarnessOpts{tls: cfg})
 
 	if err = connectVerifying(t, addr, b.CAPEM, myHost); err != nil {
 		t.Fatalf("a verifying client: %v", err)
@@ -98,7 +98,7 @@ func TestMySQLTakesUpARenewedCertificate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	addr, _ := myHarness(t, myHarnessOpts{backendPass: myStorePassword, tls: cfg})
+	addr, _ := myHarness(t, myHarnessOpts{tls: cfg})
 	if err = connectVerifying(t, addr, first.CAPEM, myHost); err != nil {
 		t.Fatalf("before the renewal: %v", err)
 	}

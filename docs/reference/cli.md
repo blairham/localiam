@@ -120,12 +120,12 @@ token against a remote server, then splices the connection through untouched.
 | `-pg-host` | `LOCALIAM_PG_HOST` | `postgres` | Hostname RDS tokens are signed against. |
 | `-pg-port` | `LOCALIAM_PG_PORT` | `5432` | Port RDS tokens are signed against. |
 | `-mysql-listen` | | | Serve the MySQL proxy here, e.g. `:3306`. |
-| `-mysql-backend` | `LOCALIAM_MYSQL_BACKEND` | `127.0.0.1:3307` | The real MySQL, normally on loopback. |
+| `-mysql-backend` | `LOCALIAM_MYSQL_BACKEND` | `127.0.0.1:3307` | The real MySQL's TCP address, normally on loopback. A client that did not ask for TLS is logged in through it. |
+| `-mysql-backend-socket` | `LOCALIAM_MYSQL_BACKEND_SOCKET` | `/var/run/mysqld/mysqld.sock` | The real MySQL's Unix socket, in a directory shared with this container. Every other client is logged in over it. |
+| `-mysql-backend-os-user` | `LOCALIAM_MYSQL_BACKEND_OS_USER` | `mysql` | The OS user this process runs as, by the name mysqld's `/etc/passwd` gives its uid (999 in the official images). IAM users are `auth_socket` accounts `AS` this name. |
+| `-mysql-backend-ca` | | | PEM CA of mysqld's own certificate, issued for `localhost`. Set, the socket carries TLS, so accounts with `REQUIRE SSL` (AWS's documented IAM user) can log in. |
 | `-mysql-host` | `LOCALIAM_MYSQL_HOST` | `mysql` | Hostname RDS tokens are signed against. |
 | `-mysql-port` | `LOCALIAM_MYSQL_PORT` | `3306` | Port RDS tokens are signed against. |
-| `-mysql-backend-user` | `LOCALIAM_MYSQL_BACKEND_USER` | *(the client's user)* | Account the proxy logs in to the backend as. |
-| | `LOCALIAM_MYSQL_BACKEND_PASSWORD` | *(none)* | That account's password. Environment only, so it stays out of the process list. |
-| `-mysql-backend-user-password-login` | | `false` | Let a client naming `-mysql-backend-user` log in with that password, as an RDS master user does beside the IAM users. The proxy checks the scramble itself (`mysql_native_password` or `caching_sha2_password`), with or without TLS; every other user still needs a token. |
 | `-mysql-tls-cert` / `-mysql-tls-key` | | *(self-signed)* | PEM keypair presented to MySQL clients, re-read at every handshake, so a renewal needs no restart. |
 | `-kafka-listen` | | | Serve the Kafka proxy here, e.g. `:9094`. |
 | `-kafka-backend` | `LOCALIAM_KAFKA_BACKEND` | `127.0.0.1:9095` | The broker's PLAINTEXT listener, normally on loopback. |
@@ -143,11 +143,20 @@ it. The MySQL proxy does the same: clients connect with `tls=skip-verify`
 access denied before it is ever asked for its token. For clients that verify
 the RDS CA (`--ssl-mode=VERIFY_IDENTITY`), give it a certificate for
 `-mysql-host` from a CA they trust with `-mysql-tls-cert` and
-`-mysql-tls-key`. Unlike Postgres, the
-MySQL login cannot be replayed to the backend (it answers the proxy's
-scramble), so the proxy logs in itself with `-mysql-backend-user` and
-`LOCALIAM_MYSQL_BACKEND_PASSWORD` (`mysql_native_password` or
-`caching_sha2_password`) and then splices. The Kafka proxy needs a certificate its clients **trust** (franz-go and the
+`-mysql-tls-key`.
+
+**MySQL logins.** The proxy logs in to MySQL as the user the client names, and
+holds no credential. mysqld needs `--plugin-load-add=auth_socket.so`, and the
+proxy shares its socket's directory and runs as `-mysql-backend-os-user`'s uid.
+An IAM user is created as on RDS, `CREATE USER jane IDENTIFIED WITH
+AWSAuthenticationPlugin AS 'RDS'`: the proxy rewrites that clause to
+`IDENTIFIED WITH auth_socket AS 'mysql'`, which lets the proxy, and only it,
+log in as her over the socket once her token verifies. A user with a password
+logs in with it, the proxy relaying MySQL's own exchange. A user that does not
+exist is refused, token or not. `COM_CHANGE_USER` over TLS is refused and ends
+the session; `COM_RESET_CONNECTION` is unaffected.
+
+The Kafka proxy needs a certificate its clients **trust** (franz-go and the
 librdkafka clients verify against the system pool), so give it one from
 `gen-certs` and point clients' `SSL_CERT_FILE` at the CA. Without
 `-kafka-tls-cert` it presents a self-signed certificate for `-kafka-host` (or
@@ -156,7 +165,8 @@ librdkafka clients verify against the system pool), so give it one from
 ## `localiam gen-certs`
 
 Writes `ca.pem`, `server.pem` and `server-key.pem`: a throwaway CA and a server
-keypair it signed, for the Kafka proxy.
+keypair it signed, for the Kafka proxy, or for mysqld's own certificate
+(`-hosts localhost`), which `-mysql-backend-ca` verifies.
 
 | Flag | Default | Meaning |
 |---|---|---|
@@ -251,8 +261,8 @@ clock. Refusals carry AWS's codes:
 | `LOCALIAM_MYSQL_BACKEND` | proxy | `-mysql-backend` |
 | `LOCALIAM_MYSQL_HOST` | proxy | `-mysql-host` |
 | `LOCALIAM_MYSQL_PORT` | proxy | `-mysql-port` |
-| `LOCALIAM_MYSQL_BACKEND_USER` | proxy | `-mysql-backend-user` |
-| `LOCALIAM_MYSQL_BACKEND_PASSWORD` | proxy | the backend account's password (no flag) |
+| `LOCALIAM_MYSQL_BACKEND_SOCKET` | proxy | `-mysql-backend-socket` |
+| `LOCALIAM_MYSQL_BACKEND_OS_USER` | proxy | `-mysql-backend-os-user` |
 | `LOCALIAM_KAFKA_BACKEND` | proxy, server | `-kafka-backend` |
 | `LOCALIAM_KAFKA_HOST` | proxy | `-kafka-host` |
 | `LOCALIAM_SHELL_TOKEN` | server | mounts `POST /debug/sh` |

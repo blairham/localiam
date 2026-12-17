@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"crypto/subtle"
 	"crypto/tls"
 	"encoding/binary"
 	"errors"
@@ -15,6 +14,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"regexp"
 	"time"
 )
 
@@ -46,11 +46,11 @@ const (
 //
 // The proxy speaks to the client and to the backend over two separately
 // negotiated sessions and then splices them, so every flag that changes the
-// shape of a packet after login must mean the same thing on both. That is why
-// compression is absent (the proxy would have to compress one side), and why
-// query attributes and optional result-set metadata are absent: they are
-// recent enough that an older backend would refuse them after the client had
-// already been promised them.
+// shape of a packet after login must mean the same thing on both: the greeting
+// offers these flags only as far as the backend has them. Compression is
+// absent because the proxy reads the client's commands (see
+// forwardCommands), and query attributes because they would come before the
+// statement in the packet it reads.
 const myProxyCaps = myClientLongPassword | myClientFoundRows | myClientLongFlag | myClientConnectWithDB |
 	myClientODBC | myClientLocalFiles | myClientIgnoreSpace | myClientProtocol41 | myClientInteractive |
 	myClientSSL | myClientTransactions | myClientSecureConnection | myClientMultiStatements |
@@ -65,10 +65,20 @@ const myHandshakeOnlyCaps = myClientSSL | myClientConnectAttrs | myClientConnect
 const (
 	myPluginClear  = "mysql_clear_password"
 	myPluginNative = "mysql_native_password"
-	myPluginSHA2   = "caching_sha2_password"
+
+	// myPluginProbe is the plugin the backend login claims to use. No account
+	// uses it, so the backend answers with what the account does use: a switch
+	// to its password plugin, or, for an auth_socket account, which asks the
+	// client for nothing, an OK.
+	myPluginProbe = "localiam_probe"
 
 	myErrAccessDenied = 1045
-	myStateAccess     = "28000"
+	// myErrAccessDeniedNoPassword is 1045 from a plugin that takes no
+	// password, as auth_socket's refusals are.
+	myErrAccessDeniedNoPassword = 1698
+	myErrNotSupported           = 1235
+	myStateAccess               = "28000"
+	myStateSyntax               = "42000"
 
 	// myCharsetUTF8MB4 is utf8mb4_0900_ai_ci, MySQL 8's default collation.
 	myCharsetUTF8MB4   = 255
@@ -96,28 +106,27 @@ type MySQLOptions struct {
 	TLS *tls.Config
 	// Listen is the address clients connect to, e.g. ":3306".
 	Listen string
-	// Backend is the real MySQL.
+	// Backend is the real MySQL's TCP address, which a client that did not ask
+	// for TLS is logged in through. MySQL never lets an auth_socket account in
+	// over it.
 	Backend string
-	// BackendUser is who the proxy logs in to the backend as. Empty means the
-	// user the client named, which keeps per-user grants meaningful.
-	BackendUser string
-	// BackendPassword is the backend's own password for BackendUser — the
-	// store's credential, never the client's token. Empty logs in without one.
-	BackendPassword string
-	// PasswordLogin lets a client that names BackendUser log in with
-	// BackendPassword, as an RDS master user keeps doing beside the IAM users
-	// once IAM database authentication is on. The proxy checks the scramble
-	// itself, so no token and no cleartext plugin are involved. Every other
-	// user still needs a token.
-	PasswordLogin bool
+	// BackendSocket is the real MySQL's Unix socket, which every other client
+	// is logged in through. The proxy must run as the OS user BackendOSUser.
+	BackendSocket string
+	// BackendOSUser is the OS user the proxy runs as, by the name mysqld's
+	// password file gives its uid. auth_socket admits that user as any account
+	// created AS its name, so it is the proxy's whole credential. Empty means
+	// "mysql", the user the official images run mysqld as.
+	BackendOSUser string
+	// BackendTLS, when set, is used over the socket, so that accounts with
+	// REQUIRE SSL can log in and a session says truthfully that it is
+	// encrypted. Its ServerName must be one of mysqld's certificate's names.
+	BackendTLS *tls.Config
 	// Host and Port are what the token must have been signed against — the
 	// values the workload was configured with, not the backend's real address.
-	Host string
-	// ServerVersion is announced in the greeting. Clients read it before the
-	// backend is dialed, so it cannot be the backend's own.
-	ServerVersion string
-	Port          int
-	DialTimeout   time.Duration
+	Host        string
+	Port        int
+	DialTimeout time.Duration
 	// HandshakeTimeout bounds the whole login, so a client that connects and
 	// says nothing cannot hold a goroutine forever.
 	HandshakeTimeout time.Duration
@@ -127,12 +136,16 @@ type MySQLOptions struct {
 //
 // RDS MySQL authenticates an IAM user through the mysql_clear_password plugin:
 // the "password" is the presigned connect token, which is why RDS refuses it
-// without TLS. This proxy does the same, verifies the token, then logs in to
-// the backend with the store's own credentials and splices the two sessions.
+// without TLS. This proxy does the same and splices the client to a session
+// of the user the token names, which the backend's auth_socket plugin opens for
+// the proxy's OS user. An account with a password logs in with it beside them,
+// as on RDS: the proxy relays the backend's own exchange.
 type MySQL struct {
 	log  *slog.Logger
 	opts MySQLOptions
 }
+
+var osUserPattern = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]*$`)
 
 // NewMySQL builds the proxy, generating a self-signed certificate when none is
 // supplied.
@@ -144,14 +157,18 @@ func NewMySQL(opts MySQLOptions) (*MySQL, error) {
 		return nil, errors.New("proxy: a Backend is required")
 	case opts.Host == "":
 		return nil, errors.New("proxy: a Host is required — the token is signed against it")
-	case opts.PasswordLogin && opts.BackendUser == "":
-		return nil, errors.New("proxy: PasswordLogin needs a BackendUser, the one user it lets in by password")
+	case opts.BackendSocket == "":
+		return nil, errors.New("proxy: a BackendSocket is required: IAM accounts log in only over it")
 	}
 	if opts.Port == 0 {
 		opts.Port = 3306
 	}
-	if opts.ServerVersion == "" {
-		opts.ServerVersion = "8.4.0-localiam"
+	if opts.BackendOSUser == "" {
+		opts.BackendOSUser = "mysql"
+	}
+	if !osUserPattern.MatchString(opts.BackendOSUser) {
+		// It is written into a SQL string.
+		return nil, fmt.Errorf("proxy: BackendOSUser %q is not an OS user name", opts.BackendOSUser)
 	}
 	if opts.DialTimeout == 0 {
 		opts.DialTimeout = 5 * time.Second
@@ -181,7 +198,7 @@ func (m *MySQL) ListenAndServe(ctx context.Context) error {
 		return fmt.Errorf("proxy: listen %s: %w", m.opts.Listen, err)
 	}
 	m.log.Info("localiam mysql proxy listening",
-		"addr", m.opts.Listen, "backend", m.opts.Backend,
+		"addr", m.opts.Listen, "backend", m.opts.Backend, "socket", m.opts.BackendSocket,
 		"signedHost", fmt.Sprintf("%s:%d", m.opts.Host, m.opts.Port))
 	return m.Serve(ctx, ln)
 }
@@ -227,55 +244,41 @@ func (m *MySQL) handle(ctx context.Context, raw net.Conn) {
 		return
 	}
 
+	// The backend is dialed first, so the greeting can say what it is: its
+	// version, and the connection id that a client's KILL QUERY names.
+	be, err := m.dialBackend(ctx, "unix", m.opts.BackendSocket)
+	if err != nil {
+		m.log.Error("localiam: mysql backend", "socket", m.opts.BackendSocket, "error", err)
+		return
+	}
+	defer func() { be.close(m.log) }()
+
 	client := &myConn{Conn: raw}
-	login, ok := m.authenticateClient(ctx, client)
+	hs, overTLS, ok := m.greetClient(ctx, client, be.greeting)
 	if !ok {
 		return
 	}
-	hs := login.hs
-
-	var id Identity
-	if !login.byPassword {
-		var err error
-		id, err = m.opts.Verify.VerifyRDS(ctx, login.token, m.opts.Host, m.opts.Port, hs.user)
-		if err != nil {
-			// The client only learns "access denied", which is all RDS tells it, so
-			// this log line is the only place the REASON exists.
-			m.log.Info("localiam: mysql auth rejected",
-				"dbUser", hs.user, "remote", raw.RemoteAddr().String(), "reason", err.Error())
+	if !overTLS {
+		// A client without TLS gets a backend connection without it too: what
+		// MySQL asks of a password login depends on it, and an account with
+		// REQUIRE SSL must be refused. It is also never a token login: over TCP
+		// the backend refuses an IAM account before the client is asked for
+		// anything.
+		be.close(m.log)
+		if be, err = m.dialBackend(ctx, "tcp", m.opts.Backend); err != nil {
+			m.log.Error("localiam: mysql backend", "backend", m.opts.Backend, "error", err)
 			m.deny(client, hs.user)
 			return
 		}
-	}
-
-	backend, okPayload, err := m.loginBackend(ctx, hs)
-	if err != nil {
-		m.log.Error("localiam: mysql backend login", "backend", m.opts.Backend, "error", err)
+	} else if err = be.startTLS(ctx, m.opts.BackendTLS, hs); err != nil {
+		m.log.Error("localiam: mysql backend tls", "socket", m.opts.BackendSocket, "error", err)
 		m.deny(client, hs.user)
 		return
 	}
-	defer func() {
-		if err := backend.Close(); err != nil {
-			m.log.Debug("localiam: closing backend", "error", err)
-		}
-	}()
 
-	if login.byPassword {
-		m.log.Info("localiam: mysql password login accepted",
-			"dbUser", hs.user, "remote", raw.RemoteAddr().String())
-	} else {
-		m.log.Info("localiam: mysql auth accepted",
-			"service", id.Service, "dbUser", hs.user, "principal", id.Principal,
-			"tokenTTLRemaining", time.Until(id.ExpiresAt).Truncate(time.Second).String())
-	}
-
-	// caching_sha2_password's client waits for the server to say the
-	// scramble matched before it reads the result.
-	if login.fastAuthOK {
-		if err := client.writePacket([]byte{myHeaderMore, mySHA2FastAuthOK}); err != nil {
-			m.log.Debug("localiam: writing fast auth", "error", err)
-			return
-		}
+	okPayload, ok := m.login(ctx, client, be, hs, overTLS)
+	if !ok {
+		return
 	}
 	// The backend's own OK goes to the client, so the server status and any
 	// session-state tracking it carries describe the session the client really
@@ -289,181 +292,165 @@ func (m *MySQL) handle(ctx context.Context, raw net.Conn) {
 	if err := client.SetDeadline(time.Time{}); err != nil {
 		return
 	}
-	m.splice(client.Conn, backend)
+	if err := be.conn.SetDeadline(time.Time{}); err != nil {
+		return
+	}
+	m.splice(client.Conn, be.conn.Conn, overTLS)
 }
 
-// myLogin is the outcome of the client half of a login.
-type myLogin struct {
-	// token is the RDS IAM token the client presented; empty for a password
-	// login.
-	token string
-	hs    myHandshake
-	// byPassword is a password login by the backend user (PasswordLogin),
-	// already checked.
-	byPassword bool
-	// fastAuthOK says the client used caching_sha2_password and must be told
-	// its scramble matched before the OK.
-	fastAuthOK bool
-}
-
-// authenticateClient runs the client half of the login: greeting, TLS, the
-// handshake response and, when the client did not already send one, an auth
-// switch to mysql_clear_password. It returns the token the client presented,
-// or a checked password login by the backend user.
-func (m *MySQL) authenticateClient(ctx context.Context, client *myConn) (myLogin, bool) {
+// greetClient sends the greeting and reads the client's handshake response,
+// over TLS if the client asks for it.
+func (m *MySQL) greetClient(ctx context.Context, client *myConn, g myServerGreeting) (myHandshake, bool, bool) {
 	scramble, err := myScramble()
 	if err != nil {
 		m.log.Error("localiam: generating scramble", "error", err)
-		return myLogin{}, false
+		return myHandshake{}, false, false
 	}
-	// The greeting names mysql_native_password, as RDS's does, so the switch
-	// below is the path every client takes unless it already asked for the
-	// cleartext plugin up front.
-	if err = client.writePacket(myGreeting(m.opts.ServerVersion, scramble)); err != nil {
+	// Nothing answers this scramble: every client is switched to its account's
+	// plugin, which sends its own.
+	if err = client.writePacket(myGreeting(g, scramble)); err != nil {
 		m.log.Debug("localiam: writing greeting", "error", err)
-		return myLogin{}, false
+		return myHandshake{}, false, false
 	}
-
 	pkt, err := client.readPacket()
 	if err != nil {
 		m.log.Debug("localiam: reading handshake response", "error", err)
-		return myLogin{}, false
+		return myHandshake{}, false, false
 	}
 	if len(pkt) < 4 {
 		m.log.Debug("localiam: short handshake response")
-		return myLogin{}, false
+		return myHandshake{}, false, false
 	}
-	if binary.LittleEndian.Uint32(pkt)&myClientSSL == 0 {
-		return m.plaintextLogin(client, pkt, scramble)
-	}
-
-	tlsConn := tls.Server(client.Conn, m.opts.TLS)
-	if err = tlsConn.HandshakeContext(ctx); err != nil {
-		m.log.Debug("localiam: mysql tls handshake", "error", err)
-		return myLogin{}, false
-	}
-	client.Conn = tlsConn
-
-	if pkt, err = client.readPacket(); err != nil {
-		m.log.Debug("localiam: reading handshake response", "error", err)
-		return myLogin{}, false
+	overTLS := binary.LittleEndian.Uint32(pkt)&myClientSSL != 0
+	if overTLS {
+		tlsConn := tls.Server(client.Conn, m.opts.TLS)
+		if err = tlsConn.HandshakeContext(ctx); err != nil {
+			m.log.Debug("localiam: mysql tls handshake", "error", err)
+			return myHandshake{}, false, false
+		}
+		client.Conn = tlsConn
+		if pkt, err = client.readPacket(); err != nil {
+			m.log.Debug("localiam: reading handshake response", "error", err)
+			return myHandshake{}, false, false
+		}
 	}
 	hs, err := parseHandshakeResponse(pkt)
-	if err != nil || hs.user == "" {
-		m.log.Debug("localiam: parsing handshake response", "error", err)
-		m.deny(client, hs.user)
-		return myLogin{}, false
-	}
-	if m.passwordUser(hs.user) {
-		return m.passwordLogin(client, hs, scramble, true)
-	}
-	hs.flags &= myProxyCaps
-
-	if hs.plugin == myPluginClear {
-		return myLogin{hs: hs, token: string(bytes.TrimRight(hs.authData, "\x00"))}, true
-	}
-	if hs.flags&myClientPluginAuth == 0 {
-		// Without plugin auth there is no way to ask for the cleartext token.
-		m.log.Info("localiam: mysql auth rejected", "dbUser", hs.user,
-			"remote", client.RemoteAddr().String(), "reason", "client does not support plugin auth")
-		m.deny(client, hs.user)
-		return myLogin{}, false
-	}
-
-	// AuthSwitchRequest: 0xFE, plugin name, plugin data. mysql_clear_password
-	// takes no data, but clients expect the NUL that ends it.
-	sw := append([]byte{myHeaderSwitch}, myPluginClear...)
-	sw = append(sw, 0)
-	if err = client.writePacket(sw); err != nil {
-		m.log.Debug("localiam: writing auth switch", "error", err)
-		return myLogin{}, false
-	}
-	resp, err := client.readPacket()
-	if err != nil {
-		m.log.Debug("localiam: reading auth switch response", "error", err)
-		return myLogin{}, false
-	}
-	return myLogin{hs: hs, token: string(bytes.TrimRight(resp, "\x00"))}, true
-}
-
-// plaintextLogin answers a client that did not ask for TLS: only the
-// password user may log in that way, as RDS's master user may.
-func (m *MySQL) plaintextLogin(client *myConn, pkt, scramble []byte) (myLogin, bool) {
-	// Parsed to name the user in the error too; a malformed one still gets
-	// the refusal.
-	hs, err := parseHandshakeResponse(pkt)
-	if err == nil && m.passwordUser(hs.user) {
-		return m.passwordLogin(client, hs, scramble, false)
-	}
-	if err != nil {
-		m.log.Debug("localiam: parsing plaintext handshake response", "error", err)
-	}
-	// 🚨 Never send the switch to mysql_clear_password on a plaintext
-	// connection: that is asking the client to put its token on the wire in
-	// the clear. RDS refuses IAM auth without TLS for the same reason.
-	m.log.Info("localiam: mysql auth rejected",
-		"dbUser", hs.user, "remote", client.RemoteAddr().String(), "reason", "client did not request TLS")
-	m.deny(client, hs.user)
-	return myLogin{}, false
-}
-
-// passwordUser reports whether user logs in by password rather than token.
-func (m *MySQL) passwordUser(user string) bool {
-	return m.opts.PasswordLogin && user != "" && user == m.opts.BackendUser
-}
-
-// passwordLogin checks the backend user's password the way mysqld would:
-// against the scramble in the greeting, for mysql_native_password or
-// caching_sha2_password, switching any other plugin to caching_sha2_password
-// (the default of current clients, which have dropped the native one). The
-// cleartext plugin is taken only over TLS.
-func (m *MySQL) passwordLogin(client *myConn, hs myHandshake, scramble []byte, overTLS bool) (myLogin, bool) {
-	hs.flags &= myProxyCaps
-	plugin, data := hs.plugin, hs.authData
-	if plugin == "" && hs.flags&myClientPluginAuth == 0 {
-		plugin = myPluginNative // a client without plugin auth answers the greeting's plugin
-	}
 	switch {
-	case plugin == myPluginNative, plugin == myPluginSHA2, plugin == myPluginClear && overTLS:
+	case err != nil || hs.user == "":
+		m.log.Debug("localiam: parsing handshake response", "error", err)
 	case hs.flags&myClientPluginAuth == 0:
+		// Without plugin auth there is no way to switch it to its account's
+		// plugin, or to ask for a token.
 		m.log.Info("localiam: mysql auth rejected", "dbUser", hs.user,
 			"remote", client.RemoteAddr().String(), "reason", "client does not support plugin auth")
-		m.deny(client, hs.user)
-		return myLogin{}, false
 	default:
-		sw := append([]byte{myHeaderSwitch}, myPluginSHA2...)
-		sw = append(sw, 0)
-		sw = append(sw, scramble...)
-		sw = append(sw, 0)
-		if err := client.writePacket(sw); err != nil {
-			m.log.Debug("localiam: writing auth switch", "error", err)
-			return myLogin{}, false
-		}
-		resp, err := client.readPacket()
-		if err != nil {
-			m.log.Debug("localiam: reading auth switch response", "error", err)
-			return myLogin{}, false
-		}
-		plugin, data = myPluginSHA2, resp
+		hs.flags &= myProxyCaps & (g.caps | myClientSSL)
+		return hs, overTLS, true
 	}
+	m.deny(client, hs.user)
+	return myHandshake{}, false, false
+}
 
-	var want []byte
-	if plugin == myPluginClear {
-		data, want = bytes.TrimRight(data, "\x00"), []byte(m.opts.BackendPassword)
-	} else {
+// login logs the client's user in to the backend and reports the OK payload
+// the client is to get. It answers the client itself when it fails.
+func (m *MySQL) login(
+	ctx context.Context, client *myConn, be *myBackend, hs myHandshake, overTLS bool,
+) ([]byte, bool) {
+	reply, err := be.begin(hs)
+	if err != nil {
+		m.log.Error("localiam: mysql backend login", "error", err)
+		m.deny(client, hs.user)
+		return nil, false
+	}
+	switch reply[0] {
+	case myHeaderOK:
+		// 🚨 The backend has let the PROXY in as this user. Nothing has been
+		// asked of the client yet, and none of its bytes may reach the session
+		// until its token is verified.
+		if !overTLS || !m.verifyToken(ctx, client, hs) {
+			if !overTLS {
+				m.log.Error("localiam: the backend let an account in over TCP without a password", "dbUser", hs.user)
+				m.deny(client, hs.user)
+			}
+			return nil, false
+		}
+	case myHeaderSwitch:
+		if reply, err = relayLogin(client, be.conn, reply); err != nil {
+			m.log.Debug("localiam: relaying a password login", "error", err)
+			return nil, false
+		}
+		if reply[0] == myHeaderErr {
+			m.refused(client, hs.user, reply)
+			return nil, false
+		}
+		m.log.Info("localiam: mysql password login accepted",
+			"dbUser", hs.user, "remote", client.RemoteAddr().String())
+	default:
+		m.refused(client, hs.user, reply)
+		return nil, false
+	}
+	if hs.database == "" {
+		return reply, true
+	}
+	// Only now, because the backend's answer says whether the database exists:
+	// MySQL checks it after the login too.
+	if reply, err = be.initDB(hs.database); err != nil {
+		m.log.Error("localiam: mysql backend", "error", err)
+		return nil, false
+	}
+	if reply[0] != myHeaderOK {
+		m.refused(client, hs.user, reply)
+		return nil, false
+	}
+	return reply, true
+}
+
+// verifyToken takes the client's token, switching it to mysql_clear_password
+// unless it sent one already, and verifies it for the user the client names.
+// The connection is TLS: RDS takes no token in the clear.
+func (m *MySQL) verifyToken(ctx context.Context, client *myConn, hs myHandshake) bool {
+	resp := hs.authData
+	if hs.plugin != myPluginClear {
+		// AuthSwitchRequest: 0xFE, plugin name, plugin data. mysql_clear_password
+		// takes no data, but clients expect the NUL that ends it.
+		sw := append([]byte{myHeaderSwitch}, myPluginClear...)
+		if err := client.writePacket(append(sw, 0)); err != nil {
+			m.log.Debug("localiam: writing auth switch", "error", err)
+			return false
+		}
 		var err error
-		if want, err = m.scrambleFor(plugin, scramble); err != nil {
-			m.log.Debug("localiam: password scramble", "error", err)
-			return myLogin{}, false
+		if resp, err = client.readPacket(); err != nil {
+			m.log.Debug("localiam: reading auth switch response", "error", err)
+			return false
 		}
 	}
-	if subtle.ConstantTimeCompare(data, want) != 1 {
-		m.log.Info("localiam: mysql auth rejected", "dbUser", hs.user,
-			"remote", client.RemoteAddr().String(), "reason", "wrong password")
+	token := string(bytes.TrimRight(resp, "\x00"))
+	id, err := m.opts.Verify.VerifyRDS(ctx, token, m.opts.Host, m.opts.Port, hs.user)
+	if err != nil {
+		// The client only learns "access denied", which is all RDS tells it, so
+		// this log line is the only place the REASON exists.
+		m.log.Info("localiam: mysql auth rejected",
+			"dbUser", hs.user, "remote", client.RemoteAddr().String(), "reason", err.Error())
 		m.deny(client, hs.user)
-		return myLogin{}, false
+		return false
 	}
-	return myLogin{hs: hs, byPassword: true, fastAuthOK: plugin == myPluginSHA2}, true
+	m.log.Info("localiam: mysql auth accepted",
+		"service", id.Service, "dbUser", hs.user, "principal", id.Principal,
+		"tokenTTLRemaining", time.Until(id.ExpiresAt).Truncate(time.Second).String())
+	return true
+}
+
+// refused passes the backend's refusal on to the client.
+func (m *MySQL) refused(client *myConn, user string, reply []byte) {
+	m.log.Info("localiam: mysql login refused by the backend",
+		"dbUser", user, "remote", client.RemoteAddr().String(), "reason", myErrText(reply))
+	if reply[0] != myHeaderErr || myErrCode(reply) == myErrAccessDeniedNoPassword {
+		m.deny(client, user)
+		return
+	}
+	if err := client.writePacket(reply); err != nil {
+		m.log.Debug("localiam: writing error packet", "error", err)
+	}
 }
 
 // deny sends MySQL's access-denied error, the one RDS sends for a bad IAM
@@ -480,16 +467,23 @@ func (m *MySQL) deny(c *myConn, user string) {
 	}
 }
 
-func (m *MySQL) splice(client, backend net.Conn) {
+// splice joins the two sessions until either ends. overSocket says the
+// backend's is the Unix socket.
+func (m *MySQL) splice(client, backend net.Conn, overSocket bool) {
 	done := make(chan struct{}, 2)
-	pipe := func(dst io.Writer, src io.Reader, direction string) {
-		if _, err := io.Copy(dst, src); err != nil {
-			m.log.Debug("localiam: splice ended", "direction", direction, "error", err)
+	go func() {
+		cmds := &myCommands{client: client, backend: backend, osUser: m.opts.BackendOSUser, overSocket: overSocket}
+		if err := cmds.forward(); err != nil {
+			m.log.Debug("localiam: splice ended", "direction", "client->backend", "error", err)
 		}
 		done <- struct{}{}
-	}
-	go pipe(backend, client, "client->backend")
-	go pipe(client, backend, "backend->client")
+	}()
+	go func() {
+		if _, err := io.Copy(client, backend); err != nil {
+			m.log.Debug("localiam: splice ended", "direction", "backend->client", "error", err)
+		}
+		done <- struct{}{}
+	}()
 	<-done
 }
 
@@ -541,18 +535,20 @@ func myScramble() ([]byte, error) {
 	return s, nil
 }
 
-// myGreeting builds a protocol-10 initial handshake.
-func myGreeting(version string, scramble []byte) []byte {
+// myGreeting builds a protocol-10 initial handshake that describes the
+// backend, as g does, with the flags the proxy can carry through.
+func myGreeting(g myServerGreeting, scramble []byte) []byte {
+	caps := myProxyCaps & (g.caps | myClientSSL)
 	b := []byte{10}
-	b = append(b, version...)
+	b = append(b, g.version...)
 	b = append(b, 0)
-	b = binary.LittleEndian.AppendUint32(b, 1) // connection id
+	b = binary.LittleEndian.AppendUint32(b, g.connID)
 	b = append(b, scramble[:8]...)
 	b = append(b, 0)
-	b = binary.LittleEndian.AppendUint16(b, uint16(myProxyCaps&0xffff))
+	b = binary.LittleEndian.AppendUint16(b, uint16(caps&0xffff))
 	b = append(b, myCharsetUTF8MB4)
 	b = binary.LittleEndian.AppendUint16(b, myStatusAutocommit)
-	b = binary.LittleEndian.AppendUint16(b, uint16(myProxyCaps>>16))
+	b = binary.LittleEndian.AppendUint16(b, uint16(caps>>16))
 	b = append(b, byte(len(scramble)+1))
 	b = append(b, make([]byte, 10)...)
 	b = append(b, scramble[8:]...)

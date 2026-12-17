@@ -20,7 +20,8 @@ podIdentity:
   permissions:
     elastiCache: true          # may authenticate to Redis
     rds:
-      dbUser: worker_app       # may connect to Postgres as this user; "*" = any
+      dbUser: worker_app       # may connect to Postgres or MySQL as this user; "*" = any
+      dbUsers: [worker_admin]  # and as these, for a role granted several
     msk:
       cluster: true            # may open an MSK connection at all
       topics: [events]         # read + write
@@ -35,7 +36,8 @@ podIdentity:
 |---|---|---|
 | `podIdentity.permissions` | map | **Absent means unrestricted** — see below. |
 | `…elastiCache` | bool | May authenticate to Redis (`elasticache:Connect`). |
-| `…rds.dbUser` | string | The Postgres user the service may connect as. `"*"` means any. Empty or absent means none. |
+| `…rds.dbUser` | string | The database user the service may connect as. `"*"` means any. Empty or absent means none. |
+| `…rds.dbUsers` | list | More users the service may connect as, beside `dbUser`, for a role whose `rds-db:connect` names several. `"*"` means any. |
 | `…rds.database` | string | Accepted, **not enforced** — database grants live in Postgres itself. |
 | `…msk.cluster` | bool | May open an MSK connection (`kafka-cluster:Connect`). |
 | `…msk.topics` | list | Read **and** write. |
@@ -72,7 +74,7 @@ model exists to catch.
 | Store | Checked at connect, by `/v1/verify` | Per-operation |
 |---|---|---|
 | Redis | `elastiCache` | nothing finer exists in IAM |
-| Postgres | `rds.dbUser` matches the user in the startup packet | Postgres `GRANT`s, untouched |
+| Postgres, MySQL | `rds.dbUser` or `rds.dbUsers` names the user in the login | the database's `GRANT`s, untouched; the MySQL session is that user's |
 | Kafka | `msk.cluster` | every topic, group and transactional id, checked by the Kafka proxy — see below |
 
 A token that verifies but whose service has no spec gets

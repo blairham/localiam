@@ -131,13 +131,17 @@ Same SigV4 signature, different wrapper. A broker adapter that handles only one 
 
 The Kafka terminator is a **Go proxy in front of the brokers**, not a Java broker callback and not a client sidecar: see `docs/rfcs/0002-kafka-auth-termination.md`, which also explains how pointing `KAFKA_ADVERTISED_LISTENERS` at the proxy sidesteps Metadata rewriting entirely.
 
-## 🚨 The MySQL proxy runs two logins and splices them
+## 🚨 The MySQL proxy logs in as the client's own user, and holds no credential
 
-Postgres replays the client's startup packet to a trust-auth backend. MySQL cannot: the client's handshake response answers the **proxy's** scramble and carries the token, so the proxy logs in to the backend itself with the store's own credentials (`-mysql-backend-user`, `LOCALIAM_MYSQL_BACKEND_PASSWORD`) and forwards the backend's OK. Two things follow:
+Postgres replays the client's startup packet to a trust-auth backend. MySQL cannot: the client's handshake response answers the greeting's scramble and carries the token. So the proxy logs in to the backend itself, **as the user the client named**, with nothing of its own:
 
-- Every capability flag that shapes a packet after login (`DEPRECATE_EOF` above all) must match on both legs, or the splice joins two sessions that disagree about the wire format. `myProxyCaps` leaves out compression and the newest flags for that reason, and the backend login fails loudly if the backend lacks one the client negotiated.
+- **IAM accounts are `auth_socket` accounts.** `IDENTIFIED WITH auth_socket AS 'mysql'` lets in, over the Unix socket only, a process whose OS user is `mysql`, and the proxy runs as that user beside mysqld (`-mysql-backend-socket`, `-mysql-backend-os-user`). RDS's own `CREATE USER ... IDENTIFIED WITH AWSAuthenticationPlugin AS 'RDS'` cannot be taught to a stock MySQL (the plugin's name is compiled into its library), so the proxy rewrites that clause in `CREATE USER` and `ALTER USER` (`rewriteAWSPlugin`). See blairham/kind-aws#53 for the measurements and the alternatives.
+- **One backend login tells the two kinds apart.** The proxy names the user with a plugin no account uses (`myPluginProbe`). MySQL answers an `auth_socket` account with an OK at once, and every other account (or an unknown user) with a switch to its password plugin. 🚨 That OK lets the PROXY in; none of the client's bytes may reach the session until its token is verified (`TestMySQLTellsAnUnverifiedClientNothing`).
+- **Password accounts are relayed.** The backend's switch goes to the client and the exchange runs between them (`relayLogin`), so the master user and every other password account log in as on RDS, and the proxy never hashes a password. A client with TLS reaches the backend over the socket (with TLS too, given `-mysql-backend-ca`, so `REQUIRE SSL` holds); one without reaches it over TCP, where MySQL never admits an `auth_socket` account.
+- 🚨 **`COM_CHANGE_USER` never reaches the socket** (`refuseChangeUser`): it is a login inside a session, and `auth_socket` would let the proxy in as any IAM account. The proxy therefore reads the client's packet framing after login (`myCommands`); the backend's direction is a plain copy.
+- Every capability flag that shapes a packet after login (`DEPRECATE_EOF` above all) must match on both legs, or the splice joins two sessions that disagree about the wire format. The greeting offers `myProxyCaps` only as far as the backend has them; compression is never offered, since the proxy reads commands.
 - The auth switch to `mysql_clear_password` is **only ever sent over TLS**. A client that did not ask for TLS gets 1045 before it is asked for its token. `TestMySQLNeverAsksForTheTokenInTheClear` pins that on the wire.
-- `-mysql-backend-user-password-login` is the one exception to "every login is a token": the backend user (an RDS master user) logs in with its password, which the proxy checks against the greeting's scramble itself, so it never needs the cleartext plugin and works without TLS, as on RDS. Only that one user: anyone else naming a password still gets the token path and 1045.
+- A database named at login is selected only after it (`COM_INIT_DB`), so an unverified client learns nothing about which exist, and a wrong one gets the backend's own error.
 
 ## Testing
 
@@ -155,7 +159,7 @@ Test-only, and deliberately so — the verifier itself has no non-stdlib imports
 - `github.com/aws/aws-sdk-go-v2` — the presigner, the **RDS signer** (`feature/rds/auth`, the function pgx-based services call) and the **container credentials provider** (`credentials/endpointcreds`, the one a Pod Identity pod uses), all for cross-check vectors.
 - `github.com/aws/aws-sdk-go-v2/service/sts` — the real STS client, driving the STS stand-in end to end, request signing and XML parsing both (`internal/sts/sts_test.go`).
 - `github.com/twmb/franz-go` — `sasl/aws`, to mint `AWS_MSK_IAM` cross-check vectors.
-- `github.com/go-sql-driver/mysql` — the real MySQL client, driving the MySQL proxy through the auth switch to `mysql_clear_password` (`mysql_test.go`). `TestMySQLAgainstARealServer` runs it against a real `mysql:8.4` only when `LOCALIAM_MYSQL_E2E_ADDR` is set; its doc comment has the `docker run`.
+- `github.com/go-sql-driver/mysql` — the real MySQL client, driving the MySQL proxy through the auth switch to `mysql_clear_password` (`mysql_test.go`). `TestMySQLAgainstARealServer` runs it against a real `mysql:8.4` only when `LOCALIAM_MYSQL_E2E_SOCKET` is set, from a container running as mysqld's `mysql` user; its doc comment has the `docker run`s.
 - `github.com/twmb/franz-go/pkg/kfake` — an in-process Kafka broker, so the Kafka proxy's per-topic authorization is tested end to end with a real client (`kafka_authz_test.go`).
 
 Non-test dependencies are `go.yaml.in/yaml/v3` (policy — the maintained successor to the archived `gopkg.in/yaml.v3`), `github.com/blairham/sh` (the gated shell) and stdlib. `verify` itself has **no** non-stdlib imports, by the independence rule.

@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
@@ -75,9 +76,13 @@ type MSK struct {
 }
 
 // RDS mirrors `podIdentity.permissions.rds`.
+//
+// DBUser is the common case, a service with a database user of its own;
+// DBUsers is for a role whose rds-db:connect names several. Both count.
 type RDS struct {
-	DBUser   string `yaml:"dbUser"`
-	Database string `yaml:"database"`
+	DBUser   string   `yaml:"dbUser"`
+	Database string   `yaml:"database"`
+	DBUsers  []string `yaml:"dbUsers"`
 }
 
 // Load reads one service spec. The service name comes from the file name, which
@@ -149,10 +154,12 @@ func (s *Spec) MayConnectPostgresAs(dbUser string) bool {
 		return true
 	}
 	r := s.perms().RDS
-	if r == nil || r.DBUser == "" {
+	if r == nil || dbUser == "" {
 		return false
 	}
-	return r.DBUser == "*" || r.DBUser == dbUser
+	return slices.ContainsFunc(append([]string{r.DBUser}, r.DBUsers...), func(u string) bool {
+		return u == "*" || u == dbUser
+	})
 }
 
 // MayConnectKafka reports whether the service may open an MSK connection.
