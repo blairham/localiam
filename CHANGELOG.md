@@ -9,6 +9,23 @@ The project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 The sections for v0.0.4 and earlier were reconstructed from those releases'
 notes when this file was started.
 
+## [0.2.0](https://github.com/blairham/localiam/compare/v0.1.0...v0.2.0) (2026-12-17)
+
+
+### ⚠ BREAKING CHANGES
+
+* **proxy:** -mysql-backend-user, -mysql-backend-user-password-login and LOCALIAM_MYSQL_BACKEND_PASSWORD are gone. mysqld needs --plugin-load-add=auth_socket.so, and the proxy shares its socket directory (-mysql-backend-socket) and runs as its mysql user (uid 999 in the official images). IAM users must exist in MySQL.
+
+### Added
+
+* **proxy:** log MySQL IAM sessions in as their own user, with no backend password ([#80](https://github.com/blairham/localiam/issues/80)) ([b224676](https://github.com/blairham/localiam/commit/b2246761d95102f2db9d3b744e55d3f42e0a7e00))
+* **proxy:** serve MySQL clients a certificate from a file, with its renewals ([#79](https://github.com/blairham/localiam/issues/79)) ([d583eff](https://github.com/blairham/localiam/commit/d583eff1c50145bb7788e86cf6597fe72af5e93d))
+
+
+### Fixed
+
+* **server:** keep request-derived text from breaking a log line ([#77](https://github.com/blairham/localiam/issues/77)) ([02c1e8a](https://github.com/blairham/localiam/commit/02c1e8a60d762aca46b25c6fe16bb2b45756fbe2))
+
 ## [0.1.0](https://github.com/blairham/localiam/compare/v0.0.8...v0.1.0) (2026-12-17)
 
 
