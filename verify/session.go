@@ -1,0 +1,157 @@
+// SPDX-FileCopyrightText: 2026 Blair Hamilton
+// SPDX-License-Identifier: Apache-2.0
+
+package verify
+
+import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+)
+
+// Session principals: credentials nobody registered, because their session
+// token carries them.
+//
+// The format is SeaweedFS's stateless STS session (weed/iam/sts, as of 4.57),
+// so one signing key lets SeaweedFS's S3 gateway and localiam verify the same
+// credentials, with no store to register in and no race between an issuer
+// handing a credential out and a verifier learning it:
+//
+//	session token  an HS256 JWT signed with the key, carrying iss, exp, sid
+//	               (the session id), role, snam (the role session name)
+//	access key     "ASIA" + hex(sha256("access-key:" + sid))[:16]
+//	secret key     base64(HMAC-SHA256(key, "secret-key:" + sid))
+//
+// The secret is never in the token: only a holder of the key can derive it, so
+// a token alone signs nothing. localiam reads one claim SeaweedFS does not
+// write, svc, the principal's service (its spec's name).
+//
+// The formulas are SeaweedFS's, checked against a session its own STS minted
+// (TestSessionCrossCheck); see the independence rule in the package comment.
+
+// sessionMinKey is the shortest signing key accepted: a key is what every
+// session's secret is derived from.
+const sessionMinKey = 32
+
+// Errors a session token produces. Each is reported as an unknown key: AWS
+// answers a bad session token with InvalidClientTokenId, the same as for a
+// key it never issued.
+var (
+	errSessionMalformed = errors.New("localiam: session token is not a signed session")
+	errSessionSignature = errors.New("localiam: session token signature does not verify")
+	errSessionIssuer    = errors.New("localiam: session token is from another issuer")
+	errSessionKey       = errors.New("localiam: access key is not the session token's")
+)
+
+// SessionKey verifies session tokens: the issuer they must name and the key
+// they are signed with.
+type SessionKey struct {
+	Issuer string
+	Key    []byte
+}
+
+// LoadSessionKey reads a signing key, base64 as SeaweedFS's IAM config holds
+// it, from a file.
+func LoadSessionKey(path, issuer string) (*SessionKey, error) {
+	raw, err := os.ReadFile(path) //nolint:gosec // operator-provided path
+	if err != nil {
+		return nil, fmt.Errorf("reading the session key: %w", err)
+	}
+	key, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(raw)))
+	if err != nil {
+		return nil, fmt.Errorf("session key %s: not base64: %w", path, err)
+	}
+	return NewSessionKey(key, issuer)
+}
+
+// NewSessionKey is a SessionKey; the issuer is required and the key at least
+// 32 bytes.
+func NewSessionKey(key []byte, issuer string) (*SessionKey, error) {
+	if issuer == "" {
+		return nil, errors.New("session key: an issuer is required")
+	}
+	if len(key) < sessionMinKey {
+		return nil, fmt.Errorf("session key: %d bytes, want at least %d", len(key), sessionMinKey)
+	}
+	return &SessionKey{Key: key, Issuer: issuer}, nil
+}
+
+// SessionCredentials are the access key and secret a session id stands for.
+func (k *SessionKey) SessionCredentials(sid string) (accessKeyID, secretKey string) {
+	sum := sha256.Sum256([]byte("access-key:" + sid))
+	mac := hmac.New(sha256.New, k.Key)
+	mac.Write([]byte("secret-key:" + sid))
+	return "ASIA" + hex.EncodeToString(sum[:8]), base64.StdEncoding.EncodeToString(mac.Sum(nil))
+}
+
+// sessionClaims are the claims localiam reads.
+type sessionClaims struct {
+	Issuer      string `json:"iss"`
+	SessionID   string `json:"sid"`
+	Role        string `json:"role"`
+	SessionName string `json:"snam"`
+	Service     string `json:"svc"`
+	Expires     int64  `json:"exp"`
+}
+
+// Principal is the credential a session token stands for, when it is signed
+// with the key, names the issuer and belongs to accessKeyID. Its expiration
+// is the token's: Verify and APICall refuse it past that, as a lapsed
+// credential.
+func (k *SessionKey) Principal(accessKeyID, token string) (Principal, error) {
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		return Principal{}, errSessionMalformed
+	}
+	var header struct {
+		Alg string `json:"alg"`
+	}
+	if err := decodeSegment(parts[0], &header); err != nil || header.Alg != "HS256" {
+		return Principal{}, errSessionMalformed
+	}
+	sig, err := base64.RawURLEncoding.DecodeString(parts[2])
+	if err != nil {
+		return Principal{}, errSessionMalformed
+	}
+	mac := hmac.New(sha256.New, k.Key)
+	mac.Write([]byte(parts[0] + "." + parts[1]))
+	if !hmac.Equal(sig, mac.Sum(nil)) {
+		return Principal{}, errSessionSignature
+	}
+	var c sessionClaims
+	if err := decodeSegment(parts[1], &c); err != nil || c.SessionID == "" || c.Role == "" || c.Expires == 0 {
+		return Principal{}, errSessionMalformed
+	}
+	if c.Issuer != k.Issuer {
+		return Principal{}, errSessionIssuer
+	}
+	ak, secret := k.SessionCredentials(c.SessionID)
+	if !hmac.Equal([]byte(ak), []byte(accessKeyID)) {
+		return Principal{}, errSessionKey
+	}
+	return Principal{
+		AccessKeyID:  ak,
+		SecretKey:    secret,
+		SessionToken: token,
+		ARN:          c.Role,
+		Service:      c.Service,
+		SessionName:  c.SessionName,
+		Expiration:   time.Unix(c.Expires, 0).UTC(),
+	}, nil
+}
+
+// decodeSegment decodes one base64url JSON segment of a JWT.
+func decodeSegment(seg string, v any) error {
+	b, err := base64.RawURLEncoding.DecodeString(seg)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(b, v)
+}

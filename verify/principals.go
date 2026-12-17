@@ -36,8 +36,9 @@ func (p Principal) Expired(now time.Time) bool {
 // Store maps access key IDs to principals. It is safe for concurrent use: the
 // STS shim issues into it while adapters verify against it.
 type Store struct {
-	by map[string]Principal
-	mu sync.RWMutex
+	by       map[string]Principal
+	sessions *SessionKey
+	mu       sync.RWMutex
 }
 
 // NewStore returns an empty store.
@@ -57,6 +58,58 @@ func (s *Store) Lookup(accessKeyID string) (Principal, bool) {
 	defer s.mu.RUnlock()
 	p, ok := s.by[accessKeyID]
 	return p, ok
+}
+
+// SetSessionKey makes the store also resolve session principals: credentials
+// nobody added, which their session token carries (see SessionKey).
+func (s *Store) SetSessionKey(k *SessionKey) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sessions = k
+}
+
+// Resolve is Lookup, and then, for a key the store does not hold that arrives
+// with a session token, the principal the token stands for when the store has
+// a session key that verifies it. Expiry is not checked here, as in Lookup.
+//
+// A session is bound to its service: it resolves only while the store holds a
+// principal of the service the token names, as SeaweedFS ends a session whose
+// role is deleted. So removing a service's principal (an association deleted)
+// refuses its sessions at once, rather than at their expiry.
+func (s *Store) Resolve(accessKeyID, sessionToken string) (Principal, error) {
+	if p, ok := s.Lookup(accessKeyID); ok {
+		return p, nil
+	}
+	s.mu.RLock()
+	k := s.sessions
+	s.mu.RUnlock()
+	if k == nil || sessionToken == "" {
+		return Principal{}, fmt.Errorf("%w: %s", ErrUnknownKey, accessKeyID)
+	}
+	p, err := k.Principal(accessKeyID, sessionToken)
+	if err != nil {
+		return Principal{}, fmt.Errorf("%w: %s: %w", ErrUnknownKey, accessKeyID, err)
+	}
+	if !s.holdsService(p.Service) {
+		return Principal{}, fmt.Errorf("%w: %s: its session's service %q is not held", ErrUnknownKey, accessKeyID,
+			p.Service)
+	}
+	return p, nil
+}
+
+// holdsService reports whether a held principal is of service.
+func (s *Store) holdsService(service string) bool {
+	if service == "" {
+		return false
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, p := range s.by {
+		if p.Service == service {
+			return true
+		}
+	}
+	return false
 }
 
 // Sweep drops every credential that lapsed before now and reports how many went.

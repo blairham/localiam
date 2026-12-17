@@ -95,6 +95,8 @@ type serverFlags struct {
 	kafkaListen  string
 	kafkaBackend string
 	stsListen    string
+	sessionKey   string
+	sessionIss   string
 	pgPort       int
 }
 
@@ -113,6 +115,12 @@ func parseServerFlags(args []string) (serverFlags, error) {
 	)
 	fs.StringVar(&f.principals, "principals", "",
 		"JSON file of bootstrap principals to preload (see verify.LoadStore)")
+
+	fs.StringVar(&f.sessionKey, "session-key-file", "",
+		"file holding a base64 signing key: credentials whose session token it signed verify without being "+
+			"registered (SeaweedFS's stateless STS session format; see verify.SessionKey)")
+	fs.StringVar(&f.sessionIss, "session-issuer", "",
+		"the issuer a session token must name (required with -session-key-file)")
 
 	fs.StringVar(&f.stsListen, "sts-listen", "",
 		"also serve the STS Query API (GetCallerIdentity) over the principals on this address, "+
@@ -180,6 +188,14 @@ func runServer(args []string) error {
 	store, err := loadPrincipals(f.principals)
 	if err != nil {
 		return err
+	}
+	if f.sessionKey != "" {
+		key, keyErr := verify.LoadSessionKey(f.sessionKey, f.sessionIss)
+		if keyErr != nil {
+			return keyErr
+		}
+		store.SetSessionKey(key)
+		slog.Info("localiam: verifying session tokens", "issuer", f.sessionIss)
 	}
 
 	if f.token == "" {
