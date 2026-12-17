@@ -14,6 +14,8 @@ notes when this file was started.
 
 ### Security
 
+- Built with Go 1.27.5, which fixes GO-2026-7049, GO-2026-7051 and
+  GO-2026-7052 in the standard library's `net/http` and HTTP/2.
 - Built with Go 1.26.9, which fixes GO-2026-6603 to GO-2026-6617 in the
   standard library's HTTP/2 and TLS. (#13)
 
