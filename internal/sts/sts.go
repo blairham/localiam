@@ -102,12 +102,19 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := CallerIdentity(p)
-	h.Log.Info("localiam: sts GetCallerIdentity", "accessKeyId", res.AccessKeyID, "arn", id.Arn)
+	// A session's ARN is its token's claims, which the caller wrote: no line
+	// breaks reach the log.
+	h.Log.Info("localiam: sts GetCallerIdentity", "accessKeyId", res.AccessKeyID, "arn", oneLine(id.Arn))
 	writeXML(w, http.StatusOK, getCallerIdentityResponse{
 		Xmlns:    xmlns,
 		Result:   id,
 		Metadata: responseMetadata{RequestID: reqID},
 	})
+}
+
+// oneLine is s with its line breaks removed, for a log line.
+func oneLine(s string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(s, "\n", ""), "\r", "")
 }
 
 // queryParams are the call's parameters: the form body of a POST, and the
