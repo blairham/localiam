@@ -75,7 +75,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	res, err := verify.APICall(r, body, verify.RequestExpectation{Service: "sts"}, h.Store, h.Now())
 	if err != nil {
 		status, code, msg := errorFor(err)
-		h.Log.Info("localiam: sts call refused", "code", code, "error", err)
+		// Only the code: the error quotes the caller's own Authorization
+		// header and dates, which are the request's to send, not the log's
+		// to keep.
+		h.Log.Info("localiam: sts call refused", "code", code, "requestId", reqID)
 		writeError(w, reqID, status, code, msg)
 		return
 	}
