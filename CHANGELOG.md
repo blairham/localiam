@@ -12,6 +12,19 @@ notes when this file was started.
 
 ## [Unreleased]
 
+## [0.0.6] - 2026-12-17
+
+### Added
+
+- `localiam server -sts-listen`: an STS stand-in that answers
+  `GetCallerIdentity` for the principals the server holds, verifying the
+  call's header-signed SigV4 request, in AWS's response and error shapes
+  (`InvalidClientTokenId`, `SignatureDoesNotMatch`, `ExpiredToken`, ...).
+  Every other action is `InvalidAction`. (#64)
+- `-principals` accepts an optional `sessionName`, the role session an
+  assumed-role ARN names. (#64)
+- `verify.APICall`: verifies a header-signed SigV4 API call. (#64)
+
 ## [0.0.5] - 2026-12-17
 
 ### Added
