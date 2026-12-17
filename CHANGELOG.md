@@ -9,6 +9,13 @@ The project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 The sections for v0.0.4 and earlier were reconstructed from those releases'
 notes when this file was started.
 
+## [0.1.0](https://github.com/blairham/localiam/compare/v0.0.8...v0.1.0) (2026-12-17)
+
+
+### Added
+
+* **server:** bind sessions to a service without a static key for it ([#74](https://github.com/blairham/localiam/issues/74)) ([074438a](https://github.com/blairham/localiam/commit/074438a81df3d4a129d94d4c3d71d0028c63ca9f))
+
 ## [0.0.8] - 2026-12-17
 
 ### Added
