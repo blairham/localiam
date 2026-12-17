@@ -51,6 +51,19 @@ func runProxy(args []string) error {
 		pgPort = fs.Int("pg-port", envOrInt("LOCALIAM_PG_PORT", 5432),
 			"port the RDS token is signed against (env: LOCALIAM_PG_PORT)")
 
+		myListen  = fs.String("mysql-listen", "", "serve the MySQL proxy here, e.g. :3306")
+		myBackend = fs.String("mysql-backend", envOr("LOCALIAM_MYSQL_BACKEND", "127.0.0.1:3307"),
+			"the real MySQL, normally on loopback in this pod")
+		myHost = fs.String("mysql-host", envOr("LOCALIAM_MYSQL_HOST", "mysql"),
+			"hostname the RDS token is signed against (env: LOCALIAM_MYSQL_HOST)")
+		myPort = fs.Int("mysql-port", envOrInt("LOCALIAM_MYSQL_PORT", 3306),
+			"port the RDS token is signed against (env: LOCALIAM_MYSQL_PORT)")
+		// Unlike Postgres, MySQL cannot take the client's login verbatim (it
+		// answers the proxy's scramble), so the proxy logs in itself. The
+		// password is environment-only so it never shows up in a process list.
+		myBackendUser = fs.String("mysql-backend-user", envOr("LOCALIAM_MYSQL_BACKEND_USER", ""),
+			"backend user the proxy logs in as; empty uses the client's user (env: LOCALIAM_MYSQL_BACKEND_USER)")
+
 		kafkaListen  = fs.String("kafka-listen", "", "serve the Kafka proxy here, e.g. :9094")
 		kafkaBackend = fs.String("kafka-backend", envOr("LOCALIAM_KAFKA_BACKEND", "127.0.0.1:9095"),
 			"the broker's PLAINTEXT listener, normally on loopback in this pod")
@@ -73,14 +86,14 @@ func runProxy(args []string) error {
 	if *verifyURL == "" {
 		return errors.New("proxy: -verify-url is required")
 	}
-	if *pgListen == "" && *kafkaListen == "" && *redisListen == "" {
-		return errors.New("proxy: name at least one of -pg-listen, -kafka-listen, -redis-listen")
+	if *pgListen == "" && *myListen == "" && *kafkaListen == "" && *redisListen == "" {
+		return errors.New("proxy: name at least one of -pg-listen, -mysql-listen, -kafka-listen, -redis-listen")
 	}
 
 	v := client.New(*verifyURL)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	errCh := make(chan error, 3)
+	errCh := make(chan error, 4)
 
 	if *pgListen != "" {
 		pp, err := proxy.NewPostgres(proxy.PostgresOptions{
@@ -90,6 +103,17 @@ func runProxy(args []string) error {
 			return err
 		}
 		go func() { errCh <- pp.ListenAndServe(ctx) }()
+	}
+
+	if *myListen != "" {
+		mp, err := proxy.NewMySQL(proxy.MySQLOptions{
+			Verify: v, Listen: *myListen, Backend: *myBackend, Host: *myHost, Port: *myPort,
+			BackendUser: *myBackendUser, BackendPassword: os.Getenv("LOCALIAM_MYSQL_BACKEND_PASSWORD"),
+		})
+		if err != nil {
+			return err
+		}
+		go func() { errCh <- mp.ListenAndServe(ctx) }()
 	}
 
 	if *kafkaListen != "" {
@@ -112,7 +136,7 @@ func runProxy(args []string) error {
 	}
 
 	slog.Info("localiam proxy sidecar running", "verifier", *verifyURL,
-		"postgres", *pgListen, "kafka", *kafkaListen, "redis", *redisListen)
+		"postgres", *pgListen, "mysql", *myListen, "kafka", *kafkaListen, "redis", *redisListen)
 	return <-errCh
 }
 

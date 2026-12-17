@@ -42,7 +42,7 @@ const (
 
 // PostgresOptions configures the Postgres auth-terminating proxy.
 type PostgresOptions struct {
-	Verify PostgresVerifier
+	Verify RDSVerifier
 	Logger *slog.Logger
 	// TLS is the certificate presented to clients. Nil generates a self-signed
 	// one at startup, which is what a cluster wants: pgx uses sslmode=require
@@ -61,8 +61,9 @@ type PostgresOptions struct {
 	DialTimeout time.Duration
 }
 
-// PostgresVerifier checks an RDS IAM token.
-type PostgresVerifier interface {
+// RDSVerifier checks an RDS IAM token. Postgres and MySQL tokens are the same
+// presigned connect request, so both proxies verify through it.
+type RDSVerifier interface {
 	VerifyRDS(ctx context.Context, token, host string, port int, dbUser string) (Identity, error)
 }
 
@@ -77,7 +78,7 @@ type Postgres struct {
 func NewPostgres(opts PostgresOptions) (*Postgres, error) {
 	switch {
 	case opts.Verify == nil:
-		return nil, errors.New("proxy: a PostgresVerifier is required")
+		return nil, errors.New("proxy: an RDSVerifier is required")
 	case opts.Backend == "":
 		return nil, errors.New("proxy: a Backend is required")
 	case opts.Host == "":

@@ -5,6 +5,7 @@ package verify_test
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -30,25 +31,39 @@ import (
 // calls, not a cousin of it that happens to sign the same request.
 func TestRDSAcceptsTheRealSignersToken(t *testing.T) {
 	t.Parallel()
-	const host, port, dbUser = "postgres", 5432, "app"
+	const dbUser = "app"
 
-	provider := credentials.NewStaticCredentialsProvider(testAccessKey, testSecretKey, "")
-	token, err := auth.BuildAuthToken(
-		context.Background(), "postgres:5432", testRegion, dbUser, provider,
-	)
-	if err != nil {
-		t.Fatalf("BuildAuthToken: %v", err)
-	}
-	if strings.Contains(token, "/?") {
-		t.Fatalf("expected the slash-less RDS form, got %q", token)
-	}
+	// MySQL and Postgres tokens come from the same builder and differ only in
+	// the endpoint they are signed against; both engines are pinned so a
+	// port-specific assumption cannot creep into the verifier.
+	for _, tc := range []struct {
+		host string
+		port int
+	}{
+		{host: "postgres", port: 5432},
+		{host: "mysql", port: 3306},
+	} {
+		t.Run(tc.host, func(t *testing.T) {
+			t.Parallel()
+			provider := credentials.NewStaticCredentialsProvider(testAccessKey, testSecretKey, "")
+			token, err := auth.BuildAuthToken(
+				context.Background(), fmt.Sprintf("%s:%d", tc.host, tc.port), testRegion, dbUser, provider,
+			)
+			if err != nil {
+				t.Fatalf("BuildAuthToken: %v", err)
+			}
+			if strings.Contains(token, "/?") {
+				t.Fatalf("expected the slash-less RDS form, got %q", token)
+			}
 
-	res, err := verify.RDS(token, host, port, dbUser, testRegion, testStore(t), time.Now().UTC())
-	if err != nil {
-		t.Fatalf("verify: %v", err)
-	}
-	if res.Principal != testARN {
-		t.Errorf("Principal = %q", res.Principal)
+			res, err := verify.RDS(token, tc.host, tc.port, dbUser, testRegion, testStore(t), time.Now().UTC())
+			if err != nil {
+				t.Fatalf("verify: %v", err)
+			}
+			if res.Principal != testARN {
+				t.Errorf("Principal = %q", res.Principal)
+			}
+		})
 	}
 }
 

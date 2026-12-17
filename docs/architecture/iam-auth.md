@@ -1,6 +1,6 @@
 # Design: IAM auth, end to end
 
-**Status:** Layers 1 and 3 built, with Redis, Postgres and Kafka proxies.
+**Status:** Layers 1 and 3 built, with Redis, Postgres, MySQL and Kafka proxies.
 **Code:** `verify/`, `internal/{issuer,policy,proxy,server,client}/`, `cmd/localiam/`
 
 ## Purpose
@@ -115,7 +115,7 @@ they are.** Where IAM policy actually does work:
 | Store | What IAM decides | Where real authorization lives |
 |---|---|---|
 | **Kafka** | per-resource: cluster connect, per-topic, per-group (`msk:` block) | IAM itself — this is the only place policy bites |
-| **Postgres** | which `dbUser` you may connect as (`rds.dbUser`) | Postgres GRANTs — already work in a cluster, untouched |
+| **Postgres**, **MySQL** | which `dbUser` you may connect as (`rds.dbUser`) | the database's own GRANTs — already work in a cluster, untouched |
 | **Redis** | connect, nothing finer | nowhere — typically one shared IAM user, granted `elasticache:Connect` on the replication group + user ARN |
 
 So the policy engine is deliberately **not** a general IAM implementation: no
@@ -162,6 +162,7 @@ reopening the Pro question.
 2. ~~**Redis proxy**~~ — built: `proxy`, an ElastiCache-IAM-terminating RESP proxy in front of an untouched `redis:7-alpine`.
 3. ~~**Kafka proxy**~~ — a Go proxy in front of the brokers, decoding only the SASL handshake and splicing the rest. See [RFC 0002](../rfcs/0002-kafka-auth-termination.md): NOT a Java broker callback, and NOT a client sidecar.
 4. ~~**Postgres proxy**~~ — the same auth-termination shape as Redis.
+5. ~~**MySQL proxy**~~ — the same RDS token through `mysql_clear_password` over TLS. The backend login cannot be replayed (it answers the proxy's scramble), so the proxy logs in with the store's own credentials and splices.
 
 TLS comes with the proxies regardless: ElastiCache and RDS both reject IAM auth
 in the clear, and real clients demand it, so the cluster needs a self-signed cert

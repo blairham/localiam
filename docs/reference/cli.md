@@ -95,17 +95,30 @@ token against a remote server, then splices the connection through untouched.
 | `-pg-backend` | `LOCALIAM_PG_BACKEND` | `127.0.0.1:5433` | The real Postgres, normally on loopback. |
 | `-pg-host` | `LOCALIAM_PG_HOST` | `postgres` | Hostname RDS tokens are signed against. |
 | `-pg-port` | `LOCALIAM_PG_PORT` | `5432` | Port RDS tokens are signed against. |
+| `-mysql-listen` | | | Serve the MySQL proxy here, e.g. `:3306`. |
+| `-mysql-backend` | `LOCALIAM_MYSQL_BACKEND` | `127.0.0.1:3307` | The real MySQL, normally on loopback. |
+| `-mysql-host` | `LOCALIAM_MYSQL_HOST` | `mysql` | Hostname RDS tokens are signed against. |
+| `-mysql-port` | `LOCALIAM_MYSQL_PORT` | `3306` | Port RDS tokens are signed against. |
+| `-mysql-backend-user` | `LOCALIAM_MYSQL_BACKEND_USER` | *(the client's user)* | Account the proxy logs in to the backend as. |
+| | `LOCALIAM_MYSQL_BACKEND_PASSWORD` | *(none)* | That account's password. Environment only, so it stays out of the process list. |
 | `-kafka-listen` | | | Serve the Kafka proxy here, e.g. `:9094`. |
 | `-kafka-backend` | `LOCALIAM_KAFKA_BACKEND` | `127.0.0.1:9095` | The broker's PLAINTEXT listener, normally on loopback. |
 | `-kafka-host` | `LOCALIAM_KAFKA_HOST` | | Broker hostname clients dial and sign against. Empty means the AWS regional endpoint. Tokens signed against the regional endpoint are accepted either way, because the Python and Node MSK signers always sign that. |
 | `-kafka-tls-cert` / `-kafka-tls-key` | | | PEM keypair presented to Kafka clients. |
 
-At least one of `-redis-listen`, `-pg-listen`, `-kafka-listen` is required.
+At least one of `-redis-listen`, `-pg-listen`, `-mysql-listen`, `-kafka-listen` is required.
 
 **TLS.** Real clients demand TLS for IAM auth. The Postgres proxy terminates
 TLS itself with a certificate generated at startup: clients use
 `sslmode=require`, which encrypts but does not verify, so nothing needs to trust
-it. The Kafka proxy needs a certificate its clients **trust** (franz-go and the
+it. The MySQL proxy does the same: clients connect with `tls=skip-verify`
+(go-sql-driver) or `--ssl-mode=REQUIRED` and `allowCleartextPasswords=true` /
+`--enable-cleartext-plugin`, and a client that does not ask for TLS gets
+access denied before it is ever asked for its token. Unlike Postgres, the
+MySQL login cannot be replayed to the backend (it answers the proxy's
+scramble), so the proxy logs in itself with `-mysql-backend-user` and
+`LOCALIAM_MYSQL_BACKEND_PASSWORD` (`mysql_native_password` or
+`caching_sha2_password`) and then splices. The Kafka proxy needs a certificate its clients **trust** (franz-go and the
 librdkafka clients verify against the system pool), so give it one from
 `gen-certs` and point clients' `SSL_CERT_FILE` at the CA. Without
 `-kafka-tls-cert` it presents a self-signed certificate for `-kafka-host` (or
@@ -158,6 +171,11 @@ container, Kubernetes ≥ 1.29), which starts before other init containers.
 | `LOCALIAM_PG_BACKEND` | proxy, server | `-pg-backend` |
 | `LOCALIAM_PG_HOST` | proxy, server | `-pg-host` |
 | `LOCALIAM_PG_PORT` | proxy, server | `-pg-port` |
+| `LOCALIAM_MYSQL_BACKEND` | proxy | `-mysql-backend` |
+| `LOCALIAM_MYSQL_HOST` | proxy | `-mysql-host` |
+| `LOCALIAM_MYSQL_PORT` | proxy | `-mysql-port` |
+| `LOCALIAM_MYSQL_BACKEND_USER` | proxy | `-mysql-backend-user` |
+| `LOCALIAM_MYSQL_BACKEND_PASSWORD` | proxy | the backend account's password (no flag) |
 | `LOCALIAM_KAFKA_BACKEND` | proxy, server | `-kafka-backend` |
 | `LOCALIAM_KAFKA_HOST` | proxy | `-kafka-host` |
 | `LOCALIAM_SHELL_TOKEN` | server | mounts `POST /debug/sh` |
