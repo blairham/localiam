@@ -18,9 +18,11 @@ It is **not** an authentication system for anything you care about:
   without it.
 - The proxies splice traffic to backends that run with authentication
   **disabled** (`POSTGRES_HOST_AUTH_METHOD=trust`, a password-less Redis,
-  a PLAINTEXT Kafka listener), or, for MySQL, with one backend password the
-  proxy holds in its environment. The backends must never be reachable except
-  through the proxy.
+  a PLAINTEXT Kafka listener), or, for MySQL, with IAM accounts that MySQL's
+  `auth_socket` plugin lets in, with no password, to any process running as
+  the proxy's OS user that can open mysqld's Unix socket. The backends, and for
+  MySQL the socket and that OS user, must never be reachable except through
+  the proxy.
 - With `-sts-listen`, `localiam server` answers STS `GetCallerIdentity` for
   the credentials it holds, over plain HTTP. It issues nothing: every other
   STS action, `AssumeRole` included, is refused.

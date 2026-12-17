@@ -73,7 +73,7 @@ One binary, one image; the subcommand picks the role:
 |---|---|---|
 | agent | `localiam agent` | a sidecar container in every workload pod, serving the EKS Pod Identity contract on loopback, so the workload's **unchanged** SDK mints its own tokens |
 | server | `localiam server` | one Deployment: holds every issued credential, answers verification, applies per-service [policy](docs/reference/policy.md); with `-sts-listen`, answers `aws sts get-caller-identity` for those credentials ([STS stand-in](docs/reference/cli.md#the-sts-stand-in)) |
-| proxy | `localiam proxy` | a sidecar container in each store's pod, in front of a Redis, Postgres, MySQL or Kafka running with auth disabled (MySQL: a backend account only the proxy knows) |
+| proxy | `localiam proxy` | a sidecar container in each store's pod, in front of a Redis, Postgres, MySQL or Kafka running with auth disabled (MySQL: IAM users are `auth_socket` accounts the proxy logs in as, over a shared Unix socket) |
 | — | `localiam gen-certs` | once, to make a CA and keypair for the Kafka proxy's TLS |
 
 The image is published as `ghcr.io/blairham/localiam:<version>` for
