@@ -101,6 +101,7 @@ token against a remote server, then splices the connection through untouched.
 | `-mysql-port` | `LOCALIAM_MYSQL_PORT` | `3306` | Port RDS tokens are signed against. |
 | `-mysql-backend-user` | `LOCALIAM_MYSQL_BACKEND_USER` | *(the client's user)* | Account the proxy logs in to the backend as. |
 | | `LOCALIAM_MYSQL_BACKEND_PASSWORD` | *(none)* | That account's password. Environment only, so it stays out of the process list. |
+| `-mysql-backend-user-password-login` | | `false` | Let a client naming `-mysql-backend-user` log in with that password, as an RDS master user does beside the IAM users. The proxy checks the scramble itself (`mysql_native_password` or `caching_sha2_password`), with or without TLS; every other user still needs a token. |
 | `-kafka-listen` | | | Serve the Kafka proxy here, e.g. `:9094`. |
 | `-kafka-backend` | `LOCALIAM_KAFKA_BACKEND` | `127.0.0.1:9095` | The broker's PLAINTEXT listener, normally on loopback. |
 | `-kafka-host` | `LOCALIAM_KAFKA_HOST` | | Broker hostname clients dial and sign against. Empty means the AWS regional endpoint. Tokens signed against the regional endpoint are accepted either way, because the Python and Node MSK signers always sign that. |

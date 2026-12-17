@@ -19,6 +19,10 @@ notes when this file was started.
   with MySQL's access-denied error (1045). It logs in to the backend with
   the store's own credentials (`-mysql-backend-user`,
   `LOCALIAM_MYSQL_BACKEND_PASSWORD`). (#55)
+- `localiam proxy -mysql-backend-user-password-login`: the MySQL proxy's
+  backend user may log in with its password, as an RDS master user does on
+  the same endpoint once IAM auth is on, so setup (creating the IAM users)
+  works through the proxy. Every other user still needs a token. (#60)
 
 ### Security
 

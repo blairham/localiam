@@ -179,9 +179,10 @@ func writeMyPacket(w io.Writer, seq byte, p []byte) error {
 }
 
 type myHarnessOpts struct {
-	now         func() time.Time
-	backendUser string
-	backendPass string
+	now           func() time.Time
+	backendUser   string
+	backendPass   string
+	passwordLogin bool
 }
 
 func myHarness(t *testing.T, o myHarnessOpts) (string, chan backendLogin) {
@@ -202,7 +203,7 @@ func myProxyIn(t *testing.T, backendAddr string, o myHarnessOpts) string {
 	}
 	p, err := proxy.NewMySQL(proxy.MySQLOptions{
 		Verify: myVerifier{store: store, now: o.now}, Backend: backendAddr,
-		BackendUser: o.backendUser, BackendPassword: o.backendPass,
+		BackendUser: o.backendUser, BackendPassword: o.backendPass, PasswordLogin: o.passwordLogin,
 		Host: myHost, Port: myPort,
 	})
 	if err != nil {
@@ -481,6 +482,10 @@ func TestNewMySQLRequiresItsTargets(t *testing.T) {
 		{name: "no backend", opts: proxy.MySQLOptions{Verify: v, Host: "h"}},
 		// Without the signed host a token for any database in the account works.
 		{name: "no signed host", opts: proxy.MySQLOptions{Verify: v, Backend: "x:1"}},
+		// Password login is for one named user; with none it would be no one's.
+		{name: "password login without a user", opts: proxy.MySQLOptions{
+			Verify: v, Backend: "x:1", Host: "h", PasswordLogin: true,
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
