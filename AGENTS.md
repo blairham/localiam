@@ -42,6 +42,8 @@ There is no `lint` target: golangci-lint runs as a pre-commit hook and in CI, ne
 ```
 verify/                    PUBLIC — the verifier: identity, expiry, scope, signature (stdlib only)
   sigv4.go                 independent SigV4 canonicalization + Verify + validateWindow
+  request.go               APICall: header-signed API calls (the STS stand-in's), same key derivation
+  request_test.go          CROSS-CHECK — STS calls captured from the aws CLI, boto3 and the Go SDK
   principals.go            access key -> secret/ARN/service store, with credential expiry + Sweep
   stores.go                the four token shapes: ElastiCache, RDS, and BOTH MSK mechanisms
   stores_test.go           CROSS-CHECK tests — vectors minted by third-party implementations
@@ -52,6 +54,7 @@ internal/                  everything else; promoting out of internal is non-bre
   policy/                  reads podIdentity.permissions from a per-service spec YAML
   proxy/                   auth termination in front of a store (resp, redis, postgres, mysql, kafka)
   server/                  the central half: credential registration + verify/authorize API
+  sts/                     the STS stand-in (`server -sts-listen`): GetCallerIdentity over the same store
   client/                  verifier client for a REMOTE localiam server
   shell/                   the gated diagnostic shell (github.com/blairham/sh behind a deny-by-default policy)
 cmd/localiam/              one file per subcommand: agent, server, proxy, gencerts; main.go dispatches
@@ -148,6 +151,7 @@ Postgres replays the client's startup packet to a trust-auth backend. MySQL cann
 Test-only, and deliberately so — the verifier itself has no non-stdlib imports:
 
 - `github.com/aws/aws-sdk-go-v2` — the presigner, the **RDS signer** (`feature/rds/auth`, the function pgx-based services call) and the **container credentials provider** (`credentials/endpointcreds`, the one a Pod Identity pod uses), all for cross-check vectors.
+- `github.com/aws/aws-sdk-go-v2/service/sts` — the real STS client, driving the STS stand-in end to end, request signing and XML parsing both (`internal/sts/sts_test.go`).
 - `github.com/twmb/franz-go` — `sasl/aws`, to mint `AWS_MSK_IAM` cross-check vectors.
 - `github.com/go-sql-driver/mysql` — the real MySQL client, driving the MySQL proxy through the auth switch to `mysql_clear_password` (`mysql_test.go`). `TestMySQLAgainstARealServer` runs it against a real `mysql:8.4` only when `LOCALIAM_MYSQL_E2E_ADDR` is set; its doc comment has the `docker run`.
 - `github.com/twmb/franz-go/pkg/kfake` — an in-process Kafka broker, so the Kafka proxy's per-topic authorization is tested end to end with a real client (`kafka_authz_test.go`).

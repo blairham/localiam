@@ -384,20 +384,7 @@ func sign(p Presigned, cred credential, secretKey string, signedAt time.Time) st
 		emptyPayloadHash,
 	}, "\n")
 
-	scope := strings.Join([]string{cred.Date, cred.Region, cred.Service, "aws4_request"}, "/")
-	stringToSign := strings.Join([]string{
-		Algorithm,
-		signedAt.Format(timeFormat),
-		scope,
-		hexSHA256(canonicalRequest),
-	}, "\n")
-
-	key := hmacBytes([]byte("AWS4"+secretKey), cred.Date)
-	key = hmacBytes(key, cred.Region)
-	key = hmacBytes(key, cred.Service)
-	key = hmacBytes(key, "aws4_request")
-
-	return hex.EncodeToString(hmacRaw(key, stringToSign))
+	return signString(canonicalRequest, cred, secretKey, signedAt)
 }
 
 // canonicalQuery renders the query in SigV4 canonical form: every parameter

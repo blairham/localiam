@@ -56,6 +56,7 @@ The central verifier: holds every registered credential and answers the
 | `-token` | | | Bearer token agents must present to register. **Required** — the server refuses to start without one. |
 | `-specs` | | | Directory of service spec `*.yaml` files to enforce. Empty means authenticate only, never authorize. See [Policy](policy.md). |
 | `-principals` | | | JSON file of bootstrap principals to preload — for init containers that run before any sidecar is up. See [Bootstrap principals](#bootstrap-principals). |
+| `-sts-listen` | | | Also serve the [STS stand-in](#the-sts-stand-in) here, e.g. `:8081`. Empty disables it. |
 | `-redis-proxy-listen` | | | Also run the Redis proxy here, e.g. `:6379`. Empty disables it. |
 | `-redis-backend` | | | The real Redis the proxy fronts. |
 | `-redis-replication-group` | | | ElastiCache replication group id tokens must be signed against. |
@@ -155,11 +156,46 @@ preloads long-lived static credentials for that case:
 ]
 ```
 
-`accessKeyId` and `secretKey` are required. `sessionToken` and `expiration`
-(RFC 3339) are optional; a principal with an `expiration` stops verifying after
+`accessKeyId` and `secretKey` are required. `sessionToken`, `expiration`
+(RFC 3339) and `sessionName` (the role session the [STS stand-in](#the-sts-stand-in)
+answers with) are optional; a principal with an `expiration` stops verifying after
 it. The init step sets `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY` to the same
 values. The proper fix is a native sidecar (`restartPolicy: Always` on an init
 container, Kubernetes ≥ 1.29), which starts before other init containers.
+
+## The STS stand-in
+
+`-sts-listen` serves the STS Query API over the same principals the verifiers
+use, registered or preloaded, so a workload's `aws sts get-caller-identity` is
+answered here instead of reaching AWS with keys AWS never issued. Point a client
+at it with `AWS_ENDPOINT_URL_STS=http://<addr>` (every current SDK and the AWS
+CLI read it). It serves plain HTTP, as an in-cluster endpoint.
+
+Only `GetCallerIdentity` is answered; every other action is `InvalidAction`.
+The answer follows the principal's `arn`:
+
+| `arn` | `Arn` answered | `UserId` |
+|---|---|---|
+| `arn:aws:iam::<acct>:role/<path>/<name>` | `arn:aws:sts::<acct>:assumed-role/<name>/<session>` | `AROA...:<session>` |
+| `arn:aws:iam::<acct>:user/<name>` | the same ARN | `AIDA...` |
+| `arn:aws:iam::<acct>:root` | the same ARN | `<acct>` |
+
+`<session>` is the principal's optional `sessionName`, else its `service`,
+else its access key. The `AROA`/`AIDA` ids are derived from the ARN, so they are
+stable across restarts and shared by every session of one role.
+
+Requests are verified as AWS verifies them: SigV4 in the `Authorization`
+header, scoped to service `sts` in any region (the global endpoint signs as
+`us-east-1`), over the body as received, within 15 minutes of the server's
+clock. Refusals carry AWS's codes:
+
+| Cause | Code |
+|---|---|
+| no `Authorization` header | `MissingAuthenticationToken` |
+| malformed `Authorization` header | `IncompleteSignature` |
+| unknown access key, or the wrong `sessionToken` for one that has one | `InvalidClientTokenId` |
+| wrong secret, tampered body or host, another service's scope, a stale or future signature | `SignatureDoesNotMatch` |
+| a principal past its `expiration` | `ExpiredToken` |
 
 ## Environment variables, all in one place
 
