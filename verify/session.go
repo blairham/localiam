@@ -64,9 +64,18 @@ func LoadSessionKey(path, issuer string) (*SessionKey, error) {
 	if err != nil {
 		return nil, fmt.Errorf("reading the session key: %w", err)
 	}
+	k, err := ParseSessionKey(raw, issuer)
+	if err != nil {
+		return nil, fmt.Errorf("session key %s: %w", path, err)
+	}
+	return k, nil
+}
+
+// ParseSessionKey is LoadSessionKey for a key file's content.
+func ParseSessionKey(raw []byte, issuer string) (*SessionKey, error) {
 	key, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(raw)))
 	if err != nil {
-		return nil, fmt.Errorf("session key %s: not base64: %w", path, err)
+		return nil, fmt.Errorf("not base64: %w", err)
 	}
 	return NewSessionKey(key, issuer)
 }

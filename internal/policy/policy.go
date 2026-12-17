@@ -87,6 +87,11 @@ func Load(path string) (*Spec, error) {
 	if err != nil {
 		return nil, fmt.Errorf("policy: reading %s: %w", path, err)
 	}
+	return Parse(path, raw)
+}
+
+// Parse reads one service spec's content; path names it, as in Load.
+func Parse(path string, raw []byte) (*Spec, error) {
 	var s Spec
 	if err := yaml.Unmarshal(raw, &s); err != nil {
 		return nil, fmt.Errorf("policy: parsing %s: %w", path, err)
