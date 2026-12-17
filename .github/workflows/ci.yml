@@ -50,7 +50,7 @@ jobs:
 
   # localiam is consumed as a CONTAINER (agent sidecar, proxy sidecar, server),
   # so a Dockerfile that stopped building would break every cluster while the
-  # Go tests stayed green. Build only; a v* tag publishes (release.yml).
+  # Go tests stayed green. Build only; a release publishes (release.yml).
   image:
     name: Image
     needs: changes

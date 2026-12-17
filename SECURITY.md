@@ -49,8 +49,8 @@ signing.)
 Each tag's release is built by `.github/workflows/release.yml`, which runs the
 shared release workflow in [blairham/.github](https://github.com/blairham/.github)
 (`.github/workflows/go-release.yml`). The signing identity is that shared
-workflow; the certificate also names this repository and the tag, and the
-verify commands below check all three.
+workflow; the certificate also names this repository and the commit the tag
+points at, and the verify commands below check all three.
 
 **Downloads.** `checksums.txt` is signed; it lists the digest of every archive.
 Verify the signature, then the archives against it:
@@ -60,7 +60,7 @@ VERSION=v0.0.5
 cosign verify-blob \
   --certificate-identity-regexp '^https://github\.com/blairham/\.github/\.github/workflows/go-release\.yml@' \
   --certificate-github-workflow-repository blairham/localiam \
-  --certificate-github-workflow-ref "refs/tags/$VERSION" \
+  --certificate-github-workflow-sha "$(gh api "repos/blairham/localiam/commits/$VERSION" --jq .sha)" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   --bundle checksums.txt.sigstore.json checksums.txt
 sha256sum --check --ignore-missing checksums.txt
@@ -81,7 +81,7 @@ gh attestation verify localiam_Linux_x86_64.tar.gz --repo blairham/localiam \
 cosign verify "ghcr.io/blairham/localiam:${VERSION#v}" \
   --certificate-identity-regexp '^https://github\.com/blairham/\.github/\.github/workflows/go-release\.yml@' \
   --certificate-github-workflow-repository blairham/localiam \
-  --certificate-github-workflow-ref "refs/tags/$VERSION" \
+  --certificate-github-workflow-sha "$(gh api "repos/blairham/localiam/commits/$VERSION" --jq .sha)" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 

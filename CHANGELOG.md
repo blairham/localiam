@@ -1,16 +1,13 @@
 # Changelog
 
-All notable changes to localiam are recorded here. The release workflow
-publishes a tag's section as that GitHub release's notes, and fails a release
-whose section is missing: before tagging, move `[Unreleased]` under
-`## [X.Y.Z] - <date>`.
+A release's notes are its section here. From the release after 0.0.8 on,
+release-please writes each section from the Conventional Commit titles of
+the pull requests it carries (see [CONTRIBUTING.md](CONTRIBUTING.md)); edit a
+title, not this file.
 
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
-and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+The project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 The sections for v0.0.4 and earlier were reconstructed from those releases'
 notes when this file was started.
-
-## [Unreleased]
 
 ## [0.0.8] - 2026-12-17
 
@@ -131,7 +128,9 @@ notes when this file was started.
 
 First release.
 
-[Unreleased]: https://github.com/blairham/localiam/compare/v0.0.5...HEAD
+[0.0.8]: https://github.com/blairham/localiam/compare/v0.0.7...v0.0.8
+[0.0.7]: https://github.com/blairham/localiam/compare/v0.0.6...v0.0.7
+[0.0.6]: https://github.com/blairham/localiam/compare/v0.0.5...v0.0.6
 [0.0.5]: https://github.com/blairham/localiam/compare/v0.0.4...v0.0.5
 [0.0.4]: https://github.com/blairham/localiam/compare/v0.0.3...v0.0.4
 [0.0.3]: https://github.com/blairham/localiam/compare/v0.0.2...v0.0.3
