@@ -166,9 +166,33 @@ spec:
 Clients use the replication group id and user they would use against
 ElastiCache, and TLS as usual.
 
-**Postgres** — run Postgres with `POSTGRES_HOST_AUTH_METHOD=trust` on
-`127.0.0.1:5433` and the proxy with `-pg-listen=:5432
--pg-backend=127.0.0.1:5433`. Set `-pg-host`/`-pg-port` (or `LOCALIAM_PG_HOST`/
+**Postgres** — the RDS shape, where IAM users are roles in `rds_iam` and every
+other role keeps its password: run Postgres with no TCP listener
+(`-c listen_addresses=`) and its socket directory in an `emptyDir` shared with
+the proxy, `-c unix_socket_permissions=0770`, and this `pg_hba.conf`:
+
+```
+local all +rds_iam peer map=rds_iam    # Postgres 16+; on 14 and 15: trust
+local all all      scram-sha-256
+```
+
+with `rds_iam <proxy's OS user> +rds_iam` in `pg_ident.conf`. Run the proxy
+with `-pg-listen=:5432 -pg-backend-socket=/var/run/postgresql/.s.PGSQL.5432`
+as a uid the Postgres image's `/etc/passwd` names (`nobody`, 65534) and group
+`postgres` (999), so it may reach the socket and only it may log in as a member
+of `rds_iam`. `-pg-tls-cert`/`-pg-tls-key` serve clients a certificate (and its
+renewals) that `sslmode=verify-full` accepts; `-pg-force-ssl` is RDS's
+`rds.force_ssl`. Then `CREATE USER app; GRANT rds_iam TO app;` as on RDS. A
+client with TLS is asked for cleartext: a token is verified and logs in as its
+user; anything else is a password the proxy logs in with (SCRAM over the
+socket), refused for a member of `rds_iam`. A token for a user outside
+`rds_iam` is refused at the IAM layer and never reaches Postgres.
+
+The older shape still works: Postgres with `POSTGRES_HOST_AUTH_METHOD=trust` on
+`127.0.0.1:5433` and `-pg-backend=127.0.0.1:5433`, where every user is an IAM
+user.
+
+Set `-pg-host`/`-pg-port` (or `LOCALIAM_PG_HOST`/
 `LOCALIAM_PG_PORT`) to the host and port **clients are configured with**,
 because that is what their tokens are signed over — in a cluster, usually the
 Service's DNS name.

@@ -5,19 +5,12 @@ package proxy
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
 	"crypto/tls"
-	"crypto/x509"
-	"crypto/x509/pkix"
 	"encoding/binary"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
-	"math/big"
 	"net"
 	"strings"
 	"time"
@@ -26,18 +19,35 @@ import (
 // Postgres protocol v3 constants.
 const (
 	pgProtocolV3    = 196608   // 3.0
+	pgCancelRequest = 80877102 // the magic version of a CancelRequest
 	pgSSLRequest    = 80877103 // the magic "may I start TLS" version
 	pgGSSENCRequest = 80877104
 
 	pgMsgPassword       = 'p'
 	pgMsgAuthentication = 'R'
 	pgMsgError          = 'E'
+	pgMsgNotice         = 'N'
 
+	pgAuthOK                = 0
 	pgAuthCleartextPassword = 3
+	pgAuthMD5Password       = 5
+	pgAuthSASL              = 10
+	pgAuthSASLContinue      = 11
+	pgAuthSASLFinal         = 12
 
 	// pgMaxStartupLen bounds the startup packet. Postgres itself caps it at
 	// 10000 bytes; anything larger is a client bug or an attack.
 	pgMaxStartupLen = 10000
+	// pgMaxAuthMessage bounds every message read before the splice. An IAM
+	// token is around 1.5 KiB.
+	pgMaxAuthMessage = 64 << 10
+	// pgMaxAuthRounds bounds a relayed exchange: SCRAM is four messages.
+	pgMaxAuthRounds = 8
+
+	// SQLSTATEs. RDS refuses an IAM login with PAM's failure, which Postgres
+	// reports as invalid_authorization_specification; a password failure is
+	// invalid_password.
+	pgStateInvalidAuthorization = "28000"
 )
 
 // PostgresOptions configures the Postgres auth-terminating proxy.
@@ -45,20 +55,33 @@ type PostgresOptions struct {
 	Verify RDSVerifier
 	Logger *slog.Logger
 	// TLS is the certificate presented to clients. Nil generates a self-signed
-	// one at startup, which is what a cluster wants: pgx uses sslmode=require
-	// under IAM, and `require` encrypts WITHOUT verifying the certificate.
+	// one, which a client with sslmode=require accepts: it encrypts without
+	// verifying. A client with sslmode=verify-full needs one from a CA it
+	// trusts (TLSFromFiles).
 	TLS *tls.Config
 	// Listen is the address clients connect to, e.g. ":5432".
 	Listen string
-	// Backend is the real Postgres. It must accept the proxy without a password
-	// (POSTGRES_HOST_AUTH_METHOD=trust in a cluster) — the proxy replays the
-	// client's startup packet verbatim and does not hold backend credentials.
+	// BackendSocket is the real Postgres's Unix socket (the file, e.g.
+	// /var/run/postgresql/.s.PGSQL.5432). Set, it is the only backend: IAM
+	// users are roles in rds_iam, which pg_hba.conf lets in over the socket
+	// without a password, by peer for the proxy's OS user only; every other
+	// role logs in with its password.
+	BackendSocket string
+	// Backend is the real Postgres's TCP address, used when BackendSocket is
+	// empty. A backend that trusts every login there (POSTGRES_HOST_AUTH_METHOD
+	// =trust) makes every user an IAM user.
 	Backend string
 	// Host and Port are what the token must have been signed against — the
 	// values the workload was configured with, not the backend's real address.
-	Host        string
-	Port        int
+	Host string
+	Port int
+	// ForceSSL refuses a client that did not ask for TLS, as RDS's
+	// rds.force_ssl does (on by default from Postgres 15).
+	ForceSSL    bool
 	DialTimeout time.Duration
+	// HandshakeTimeout bounds the whole login, so a client that connects and
+	// says nothing cannot hold a goroutine forever.
+	HandshakeTimeout time.Duration
 }
 
 // RDSVerifier checks an RDS IAM token. Postgres and MySQL tokens are the same
@@ -68,6 +91,14 @@ type RDSVerifier interface {
 }
 
 // Postgres is the RDS-IAM-terminating proxy.
+//
+// RDS asks an IAM user (a member of rds_iam) for a cleartext password, which
+// is the presigned token, and every other user for its password. This proxy
+// asks every TLS client for cleartext, so that a token is recognized whoever
+// it names and never reaches the backend: a verified token logs the proxy in
+// as its user over the socket, which Postgres allows only for a member of
+// rds_iam; anything else is a password, which the proxy uses to log in as the
+// user, and which Postgres never accepts for a member.
 type Postgres struct {
 	log  *slog.Logger
 	opts PostgresOptions
@@ -79,8 +110,8 @@ func NewPostgres(opts PostgresOptions) (*Postgres, error) {
 	switch {
 	case opts.Verify == nil:
 		return nil, errors.New("proxy: an RDSVerifier is required")
-	case opts.Backend == "":
-		return nil, errors.New("proxy: a Backend is required")
+	case opts.Backend == "" && opts.BackendSocket == "":
+		return nil, errors.New("proxy: a Backend or BackendSocket is required")
 	case opts.Host == "":
 		return nil, errors.New("proxy: a Host is required — the token is signed against it")
 	}
@@ -89,6 +120,9 @@ func NewPostgres(opts PostgresOptions) (*Postgres, error) {
 	}
 	if opts.DialTimeout == 0 {
 		opts.DialTimeout = 5 * time.Second
+	}
+	if opts.HandshakeTimeout == 0 {
+		opts.HandshakeTimeout = 30 * time.Second
 	}
 	if opts.TLS == nil {
 		cfg, err := selfSignedTLS(opts.Host)
@@ -111,8 +145,9 @@ func (p *Postgres) ListenAndServe(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("proxy: listen %s: %w", p.opts.Listen, err)
 	}
+	network, addr := p.backend()
 	p.log.Info("localiam postgres proxy listening",
-		"addr", p.opts.Listen, "backend", p.opts.Backend,
+		"addr", p.opts.Listen, "backend", network+":"+addr, "forceSSL", p.opts.ForceSSL,
 		"signedHost", fmt.Sprintf("%s:%d", p.opts.Host, p.opts.Port))
 	return p.Serve(ctx, ln)
 }
@@ -138,113 +173,156 @@ func (p *Postgres) Serve(ctx context.Context, ln net.Listener) error {
 	}
 }
 
+func (p *Postgres) backend() (network, addr string) {
+	if p.opts.BackendSocket != "" {
+		return "unix", p.opts.BackendSocket
+	}
+	return "tcp", p.opts.Backend
+}
+
 func (p *Postgres) handle(ctx context.Context, raw net.Conn) {
 	defer func() {
 		if err := raw.Close(); err != nil {
 			p.log.Debug("localiam: closing client", "error", err)
 		}
 	}()
+	if err := raw.SetDeadline(time.Now().Add(p.opts.HandshakeTimeout)); err != nil {
+		return
+	}
 
 	client, startup, negErr := p.negotiate(ctx, raw)
 	if negErr != nil {
 		p.log.Debug("localiam: postgres handshake", "error", negErr)
 		return
 	}
+	if startup.version == pgCancelRequest {
+		p.cancel(ctx, startup.raw)
+		return
+	}
+	_, overTLS := client.(*tls.Conn)
 
-	dbUser := startup.params["user"]
-	if dbUser == "" {
-		p.fail(client, "localiam: startup packet named no user")
+	login := &pgLogin{p: p, client: client, startup: startup, user: startup.params["user"]}
+	if login.user == "" {
+		p.fail(client, pgStateInvalidAuthorization, "no PostgreSQL user name specified in startup packet")
+		return
+	}
+	if !overTLS && p.opts.ForceSSL {
+		// rds.force_ssl is a pg_hba.conf rule on RDS, so the refusal is
+		// pg_hba's, and nothing is asked of the client.
+		p.log.Info("localiam: postgres login refused", "dbUser", login.user,
+			"remote", raw.RemoteAddr().String(), "reason", "no TLS, and rds.force_ssl is on")
+		p.fail(client, pgStateInvalidAuthorization, fmt.Sprintf(
+			"no pg_hba.conf entry for host %q, user %q, database %q, no encryption",
+			remoteHost(raw), login.user, login.database(),
+		))
 		return
 	}
 
-	// AuthenticationCleartextPassword — the same challenge RDS issues for IAM,
-	// because the "password" IS the presigned token.
-	if _, writeErr := client.Write(pgAuthRequest(pgAuthCleartextPassword)); writeErr != nil {
-		p.log.Debug("localiam: writing auth request", "error", writeErr)
-		return
+	var be net.Conn
+	if overTLS {
+		be = login.overTLS(ctx)
+	} else {
+		be = login.inTheClear(ctx)
 	}
-
-	token, readErr := readPasswordMessage(client)
-	if readErr != nil {
-		p.log.Debug("localiam: reading password message", "error", readErr)
-		return
-	}
-
-	id, err := p.opts.Verify.VerifyRDS(ctx, token, p.opts.Host, p.opts.Port, dbUser)
-	if err != nil {
-		// The client only ever learns that PAM auth failed — the same thing RDS
-		// tells it — so this log line is the only place the REASON exists.
-		p.log.Info("localiam: postgres auth rejected",
-			"dbUser", dbUser, "remote", raw.RemoteAddr().String(), "reason", err.Error())
-		p.fail(client, fmt.Sprintf("PAM authentication failed for user %q", dbUser))
-		return
-	}
-
-	dialer := net.Dialer{Timeout: p.opts.DialTimeout}
-	backend, err := dialer.DialContext(ctx, "tcp", p.opts.Backend)
-	if err != nil {
-		p.log.Error("localiam: dialing postgres backend", "backend", p.opts.Backend, "error", err)
-		p.fail(client, "localiam: backend unavailable")
+	if be == nil {
 		return
 	}
 	defer func() {
-		if err := backend.Close(); err != nil {
+		if err := be.Close(); err != nil {
 			p.log.Debug("localiam: closing backend", "error", err)
 		}
 	}()
-
-	p.log.Info("localiam: postgres auth accepted",
-		"service", id.Service, "dbUser", dbUser, "principal", id.Principal,
-		"tokenTTLRemaining", time.Until(id.ExpiresAt).Truncate(time.Second).String())
-
-	// Replay the client's startup packet verbatim. The backend trusts the proxy
-	// and answers AuthenticationOk immediately, which is exactly the message the
-	// client is waiting for next — so everything from here is an opaque splice.
-	if _, err := backend.Write(startup.raw); err != nil {
-		p.log.Error("localiam: forwarding startup packet", "error", err)
+	// The login deadline must not outlive the login: a session idle longer
+	// than it is not a slow handshake.
+	if err := client.SetDeadline(time.Time{}); err != nil {
 		return
 	}
-	p.splicePG(client, backend)
+	if err := be.SetDeadline(time.Time{}); err != nil {
+		return
+	}
+	// Everything the backend sends after AuthenticationOk (ParameterStatus,
+	// its own BackendKeyData, ReadyForQuery) is still unread on its socket,
+	// so from here the proxy is an opaque splice. Postgres has no
+	// protocol-level change of user inside a session.
+	p.splicePG(client, be)
 }
 
-// startupPacket is a parsed StartupMessage.
+// cancel forwards a CancelRequest. The client holds the backend's own
+// BackendKeyData, which reached it unchanged, so the backend can match it;
+// Postgres answers a cancel with nothing, and so does the proxy.
+func (p *Postgres) cancel(ctx context.Context, raw []byte) {
+	be, err := p.dialBackend(ctx)
+	if err != nil {
+		p.log.Error("localiam: dialing postgres backend for a cancel", "error", err)
+		return
+	}
+	defer func() {
+		if err := be.Close(); err != nil {
+			p.log.Debug("localiam: closing backend", "error", err)
+		}
+	}()
+	if _, err := be.Write(raw); err != nil {
+		p.log.Debug("localiam: forwarding a cancel request", "error", err)
+	}
+}
+
+func (p *Postgres) dialBackend(ctx context.Context) (net.Conn, error) {
+	network, addr := p.backend()
+	dialer := net.Dialer{Timeout: p.opts.DialTimeout}
+	conn, err := dialer.DialContext(ctx, network, addr)
+	if err != nil {
+		return nil, err
+	}
+	if err := conn.SetDeadline(time.Now().Add(p.opts.HandshakeTimeout)); err != nil {
+		return nil, errors.Join(err, conn.Close())
+	}
+	return conn, nil
+}
+
+// startupPacket is a parsed StartupMessage, or a CancelRequest.
 type startupPacket struct {
-	params map[string]string
-	raw    []byte
+	params  map[string]string
+	raw     []byte
+	version int32
 }
 
-// negotiate handles the optional SSLRequest and reads the StartupMessage.
+// negotiate handles the optional GSSENCRequest and SSLRequest and reads the
+// StartupMessage or CancelRequest that follows.
 //
-// pgx sets sslmode=require under IAM (RDS rejects IAM auth in the clear),
-// so a client asks for TLS before it will send anything else. `require`
-// encrypts without verifying the certificate, which is why a self-signed one is
-// enough here.
+// libpq built with GSSAPI asks for GSS encryption first, then on 'N' for TLS,
+// then starts up: three packets. Each request is answered once.
 func (p *Postgres) negotiate(ctx context.Context, raw net.Conn) (net.Conn, startupPacket, error) {
 	conn := raw
-	for range 2 { // at most: one SSLRequest/GSSENCRequest, then the real startup
+	var askedSSL, askedGSS bool
+	for range 3 {
 		pkt, err := readStartup(conn)
 		if err != nil {
 			return nil, startupPacket{}, err
 		}
-		switch pkt.version {
-		case pgSSLRequest:
+		switch {
+		case pkt.version == pgSSLRequest && !askedSSL:
+			askedSSL = true
 			if _, err := conn.Write([]byte{'S'}); err != nil {
 				return nil, startupPacket{}, err
 			}
+			// readStartup read exactly the request from the unbuffered
+			// connection, so nothing the client sent in the clear can be
+			// taken for part of the TLS session.
 			tlsConn := tls.Server(conn, p.opts.TLS)
 			if err := tlsConn.HandshakeContext(ctx); err != nil {
 				return nil, startupPacket{}, fmt.Errorf("tls handshake: %w", err)
 			}
 			conn = tlsConn
-		case pgGSSENCRequest:
+		case pkt.version == pgGSSENCRequest && !askedGSS && !askedSSL:
+			askedGSS = true
 			// Not supported; 'N' makes the client fall through to SSLRequest.
 			if _, err := conn.Write([]byte{'N'}); err != nil {
 				return nil, startupPacket{}, err
 			}
-		case pgProtocolV3:
-			return conn, startupPacket{params: pkt.params, raw: pkt.raw}, nil
+		case pkt.version == pgProtocolV3, pkt.version == pgCancelRequest:
+			return conn, startupPacket(pkt), nil
 		default:
-			return nil, startupPacket{}, fmt.Errorf("proxy: unsupported startup version %d", pkt.version)
+			return nil, startupPacket{}, fmt.Errorf("proxy: unexpected startup version %d", pkt.version)
 		}
 	}
 	return nil, startupPacket{}, errors.New("proxy: no StartupMessage after negotiation")
@@ -292,39 +370,74 @@ func readStartup(conn net.Conn) (rawStartup, error) {
 	return out, nil
 }
 
-// readPasswordMessage reads the 'p' message carrying the IAM token.
-func readPasswordMessage(conn net.Conn) (string, error) {
+// pgMessage is one typed protocol message: a type byte, then a length that
+// counts itself, then the body.
+type pgMessage struct {
+	body []byte
+	typ  byte
+}
+
+// bytes is the message as it travels.
+func (m pgMessage) bytes() []byte {
+	out := make([]byte, 5+len(m.body))
+	out[0] = m.typ
+	binary.BigEndian.PutUint32(out[1:], uint32(len(m.body)+4)) //nolint:gosec // bounded by pgMaxAuthMessage
+	copy(out[5:], m.body)
+	return out
+}
+
+// authKind is an Authentication message's subtype, or -1.
+func (m pgMessage) authKind() int32 {
+	if m.typ != pgMsgAuthentication || len(m.body) < 4 {
+		return -1
+	}
+	return int32(binary.BigEndian.Uint32(m.body)) //nolint:gosec // a protocol field
+}
+
+// readMessage reads one message, during login only: it is bounded.
+func readMessage(conn io.Reader) (pgMessage, error) {
 	var head [5]byte
 	if _, err := io.ReadFull(conn, head[:]); err != nil {
-		return "", err
-	}
-	if head[0] != pgMsgPassword {
-		return "", fmt.Errorf("proxy: expected a PasswordMessage, got %q", head[0])
+		return pgMessage{}, err
 	}
 	length := int(binary.BigEndian.Uint32(head[1:]))
-	if length < 5 || length > pgMaxStartupLen {
-		return "", fmt.Errorf("proxy: password length %d out of range", length)
+	if length < 4 || length > pgMaxAuthMessage {
+		return pgMessage{}, fmt.Errorf("proxy: postgres message of %d bytes during login", length)
 	}
 	body := make([]byte, length-4)
 	if _, err := io.ReadFull(conn, body); err != nil {
+		return pgMessage{}, err
+	}
+	return pgMessage{typ: head[0], body: body}, nil
+}
+
+func writeMessage(conn io.Writer, m pgMessage) error {
+	_, err := conn.Write(m.bytes())
+	return err
+}
+
+// readPasswordMessage reads the 'p' message answering a cleartext request.
+func readPasswordMessage(conn net.Conn) (string, error) {
+	m, err := readMessage(conn)
+	if err != nil {
 		return "", err
 	}
-	return strings.TrimRight(string(body), "\x00"), nil
+	if m.typ != pgMsgPassword {
+		return "", fmt.Errorf("proxy: expected a PasswordMessage, got %q", m.typ)
+	}
+	return strings.TrimRight(string(m.body), "\x00"), nil
 }
 
-// pgAuthRequest builds an Authentication* message.
+// pgAuthRequest builds an Authentication* message with no data.
 func pgAuthRequest(kind int32) []byte {
-	buf := make([]byte, 9)
-	buf[0] = pgMsgAuthentication
-	binary.BigEndian.PutUint32(buf[1:], 8)
-	binary.BigEndian.PutUint32(buf[5:], uint32(kind))
-	return buf
+	return pgMessage{
+		typ:  pgMsgAuthentication,
+		body: binary.BigEndian.AppendUint32(nil, uint32(kind)),
+	}.bytes() //nolint:gosec // a constant
 }
 
-// fail sends an ErrorResponse and closes. SQLSTATE 28P01 is invalid_password,
-// which is what a client library classifies as an auth failure rather than a
-// transient connection problem.
-func (p *Postgres) fail(conn net.Conn, message string) {
+// fail sends a FATAL ErrorResponse with Postgres's fields.
+func (p *Postgres) fail(conn net.Conn, state, message string) {
 	var body []byte
 	for _, f := range []struct {
 		text string
@@ -332,7 +445,7 @@ func (p *Postgres) fail(conn net.Conn, message string) {
 	}{
 		{code: 'S', text: "FATAL"},
 		{code: 'V', text: "FATAL"},
-		{code: 'C', text: "28P01"},
+		{code: 'C', text: state},
 		{code: 'M', text: message},
 	} {
 		body = append(body, f.code)
@@ -340,15 +453,33 @@ func (p *Postgres) fail(conn net.Conn, message string) {
 		body = append(body, 0)
 	}
 	body = append(body, 0)
-
-	msg := make([]byte, 5+len(body))
-	msg[0] = pgMsgError
-	binary.BigEndian.PutUint32(msg[1:], uint32(len(body)+4))
-	copy(msg[5:], body)
-
-	if _, err := conn.Write(msg); err != nil {
+	if err := writeMessage(conn, pgMessage{typ: pgMsgError, body: body}); err != nil {
 		p.log.Debug("localiam: writing error response", "error", err)
 	}
+}
+
+// failPAM is RDS's refusal of an IAM login, whatever the reason: the client
+// learns only this, so the log line beside it is the only place the reason
+// exists.
+func (p *Postgres) failPAM(conn net.Conn, user string) {
+	p.fail(conn, pgStateInvalidAuthorization, fmt.Sprintf("PAM authentication failed for user %q", user))
+}
+
+// pgErrorText is an ErrorResponse's message, for the log.
+func pgErrorText(m pgMessage) string {
+	for f := range strings.SplitSeq(string(m.body), "\x00") {
+		if strings.HasPrefix(f, "M") {
+			return f[1:]
+		}
+	}
+	return ""
+}
+
+func remoteHost(c net.Conn) string {
+	if h, _, err := net.SplitHostPort(c.RemoteAddr().String()); err == nil {
+		return h
+	}
+	return "unknown"
 }
 
 func (p *Postgres) splicePG(client, backend net.Conn) {
@@ -362,120 +493,4 @@ func (p *Postgres) splicePG(client, backend net.Conn) {
 	go pipe(backend, client, "client->backend")
 	go pipe(client, backend, "backend->client")
 	<-done
-}
-
-// selfSignedTLS generates an in-memory certificate for the proxy.
-//
-// A client uses sslmode=require, which encrypts but does not verify, so no
-// CA distribution is needed. Anything stricter would mean shipping a private CA
-// into every pod's trust store — the cost a credential server would otherwise pay and
-// declined for the same reason.
-func selfSignedTLS(host string) (*tls.Config, error) {
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		return nil, fmt.Errorf("proxy: generating key: %w", err)
-	}
-	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
-	if err != nil {
-		return nil, fmt.Errorf("proxy: generating serial: %w", err)
-	}
-	tmpl := x509.Certificate{
-		SerialNumber:          serial,
-		Subject:               pkix.Name{CommonName: host},
-		DNSNames:              []string{host, "localhost"},
-		NotBefore:             time.Now().Add(-time.Hour),
-		NotAfter:              time.Now().AddDate(1, 0, 0),
-		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
-		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-		IsCA:                  true,
-		BasicConstraintsValid: true,
-	}
-	der, err := x509.CreateCertificate(rand.Reader, &tmpl, &tmpl, &key.PublicKey, key)
-	if err != nil {
-		return nil, fmt.Errorf("proxy: creating certificate: %w", err)
-	}
-	return &tls.Config{
-		MinVersion:   tls.VersionTLS12,
-		Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}},
-	}, nil
-}
-
-// SelfSignedTLSForTest exposes the in-memory certificate generator to tests in
-// other packages. Production callers get one implicitly from NewPostgres or
-// NewKafka when they pass no TLS config.
-func SelfSignedTLSForTest(host string) (*tls.Config, error) { return selfSignedTLS(host) }
-
-// CABundle is a generated certificate authority and the server keypair it
-// signed, as PEM.
-type CABundle struct {
-	CAPEM   []byte
-	CertPEM []byte
-	KeyPEM  []byte
-}
-
-// GenerateCA creates a CA and a server certificate for hosts, signed by it.
-//
-// A CA rather than a bare self-signed certificate because franz-go verifies
-// against the system pool: the cluster mounts CAPEM and sets SSL_CERT_FILE, which
-// Go's x509 honors, so no image rebuild is needed to trust the proxy.
-func GenerateCA(hosts []string) (CABundle, error) {
-	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		return CABundle{}, fmt.Errorf("proxy: generating ca key: %w", err)
-	}
-	caTmpl, err := certTemplate("localiam CA", nil)
-	if err != nil {
-		return CABundle{}, err
-	}
-	caTmpl.IsCA = true
-	caTmpl.KeyUsage = x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature
-	caDER, err := x509.CreateCertificate(rand.Reader, caTmpl, caTmpl, &caKey.PublicKey, caKey)
-	if err != nil {
-		return CABundle{}, fmt.Errorf("proxy: creating ca: %w", err)
-	}
-	caCert, err := x509.ParseCertificate(caDER)
-	if err != nil {
-		return CABundle{}, fmt.Errorf("proxy: parsing ca: %w", err)
-	}
-
-	srvKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		return CABundle{}, fmt.Errorf("proxy: generating server key: %w", err)
-	}
-	srvTmpl, err := certTemplate(hosts[0], hosts)
-	if err != nil {
-		return CABundle{}, err
-	}
-	srvTmpl.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}
-	srvDER, err := x509.CreateCertificate(rand.Reader, srvTmpl, caCert, &srvKey.PublicKey, caKey)
-	if err != nil {
-		return CABundle{}, fmt.Errorf("proxy: creating server certificate: %w", err)
-	}
-	srvKeyDER, err := x509.MarshalPKCS8PrivateKey(srvKey)
-	if err != nil {
-		return CABundle{}, fmt.Errorf("proxy: marshaling server key: %w", err)
-	}
-
-	return CABundle{
-		CAPEM:   pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER}),
-		CertPEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srvDER}),
-		KeyPEM:  pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: srvKeyDER}),
-	}, nil
-}
-
-func certTemplate(cn string, dnsNames []string) (*x509.Certificate, error) {
-	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
-	if err != nil {
-		return nil, fmt.Errorf("proxy: generating serial: %w", err)
-	}
-	return &x509.Certificate{
-		SerialNumber:          serial,
-		Subject:               pkix.Name{CommonName: cn},
-		DNSNames:              dnsNames,
-		IPAddresses:           []net.IP{net.ParseIP("127.0.0.1")},
-		NotBefore:             time.Now().Add(-time.Hour),
-		NotAfter:              time.Now().AddDate(1, 0, 0),
-		KeyUsage:              x509.KeyUsageDigitalSignature,
-		BasicConstraintsValid: true,
-	}, nil
 }
