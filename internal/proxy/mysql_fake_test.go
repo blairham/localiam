@@ -57,9 +57,12 @@ type fakeMySQL struct {
 	tls      *tls.Config
 	logins   chan backendLogin
 	commands chan []byte
-	tcp      string
-	socket   string
-	cached   atomic.Bool
+	// cleartext holds every password a client sent in the clear (over TLS)
+	// through caching_sha2_password's full authentication.
+	cleartext chan string
+	tcp       string
+	socket    string
+	cached    atomic.Bool
 }
 
 func newFakeMySQL(t *testing.T, cfg *tls.Config) *fakeMySQL {
@@ -72,7 +75,8 @@ func newFakeMySQL(t *testing.T, cfg *tls.Config) *fakeMySQL {
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	f := &fakeMySQL{
 		tls: cfg, logins: make(chan backendLogin, 8), commands: make(chan []byte, 64),
-		socket: filepath.Join(dir, "mysqld.sock"),
+		cleartext: make(chan string, 8),
+		socket:    filepath.Join(dir, "mysqld.sock"),
 	}
 	for network, addr := range map[string]string{"tcp": "127.0.0.1:0", "unix": f.socket} {
 		ln, err := net.Listen(network, addr)
@@ -191,6 +195,7 @@ func (f *fakeMySQL) serve(conn net.Conn, network string) {
 		if pkt, seq, err = readMyPacket(conn); err != nil {
 			return
 		}
+		f.cleartext <- string(pkt)
 		if login.user != myReporter || string(pkt) != myPassword+"\x00" {
 			_ = writeMyPacket(conn, seq+1, denied)
 			return

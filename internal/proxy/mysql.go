@@ -376,6 +376,14 @@ func (m *MySQL) login(
 		}
 	case myHeaderSwitch:
 		if reply, err = relayLogin(client, be.conn, reply); err != nil {
+			if errors.Is(err, errTokenAsPassword) {
+				// RDS refuses a token for a user that is not an IAM user at the
+				// IAM layer; mysqld must never see it as a password.
+				m.log.Info("localiam: mysql auth rejected", "dbUser", hs.user, "remote", client.RemoteAddr().String(),
+					"reason", "a token for a user that is not an IAM user, or does not exist")
+				m.deny(client, hs.user)
+				return nil, false
+			}
 			m.log.Debug("localiam: relaying a password login", "error", err)
 			return nil, false
 		}

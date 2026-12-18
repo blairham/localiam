@@ -172,6 +172,10 @@ func (b *myBackend) reply() ([]byte, error) {
 	return pkt, nil
 }
 
+// errTokenAsPassword is a client answering a password exchange with an RDS
+// IAM token.
+var errTokenAsPassword = errors.New("proxy: an RDS IAM token as a password")
+
 // relayLogin carries a password login between the client and the backend,
 // starting with the backend's auth switch, and returns the backend's verdict.
 // It works for every plugin because it knows none: the exchange is the
@@ -189,6 +193,12 @@ func relayLogin(client, backend *myConn, pkt []byte) ([]byte, error) {
 			answer, err := client.readPacket()
 			if err != nil {
 				return nil, err
+			}
+			// caching_sha2_password's full authentication, and any cleartext
+			// plugin, send the password itself: a token there names a user
+			// that is not an IAM user (localiam#81), and goes no further.
+			if isRDSToken(string(bytes.TrimRight(answer, "\x00"))) {
+				return nil, errTokenAsPassword
 			}
 			if err := backend.writePacket(answer); err != nil {
 				return nil, err
