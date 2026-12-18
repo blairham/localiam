@@ -133,7 +133,7 @@ The Kafka terminator is a **Go proxy in front of the brokers**, not a Java broke
 
 ## 🚨 The MySQL proxy logs in as the client's own user, and holds no credential
 
-Postgres replays the client's startup packet to a trust-auth backend. MySQL cannot: the client's handshake response answers the greeting's scramble and carries the token. So the proxy logs in to the backend itself, **as the user the client named**, with nothing of its own:
+MySQL cannot replay the client's login: the client's handshake response answers the greeting's scramble and carries the token. So the proxy logs in to the backend itself, **as the user the client named**, with nothing of its own:
 
 - **IAM accounts are `auth_socket` accounts.** `IDENTIFIED WITH auth_socket AS 'mysql'` lets in, over the Unix socket only, a process whose OS user is `mysql`, and the proxy runs as that user beside mysqld (`-mysql-backend-socket`, `-mysql-backend-os-user`). RDS's own `CREATE USER ... IDENTIFIED WITH AWSAuthenticationPlugin AS 'RDS'` cannot be taught to a stock MySQL (the plugin's name is compiled into its library), so the proxy rewrites that clause in `CREATE USER` and `ALTER USER` (`rewriteAWSPlugin`). See blairham/kind-aws#53 for the measurements and the alternatives.
 - **One backend login tells the two kinds apart.** The proxy names the user with a plugin no account uses (`myPluginProbe`). MySQL answers an `auth_socket` account with an OK at once, and every other account (or an unknown user) with a switch to its password plugin. 🚨 That OK lets the PROXY in; none of the client's bytes may reach the session until its token is verified (`TestMySQLTellsAnUnverifiedClientNothing`).
@@ -142,6 +142,16 @@ Postgres replays the client's startup packet to a trust-auth backend. MySQL cann
 - Every capability flag that shapes a packet after login (`DEPRECATE_EOF` above all) must match on both legs, or the splice joins two sessions that disagree about the wire format. The greeting offers `myProxyCaps` only as far as the backend has them; compression is never offered, since the proxy reads commands.
 - The auth switch to `mysql_clear_password` is **only ever sent over TLS**. A client that did not ask for TLS gets 1045 before it is asked for its token. `TestMySQLNeverAsksForTheTokenInTheClear` pins that on the wire.
 - A database named at login is selected only after it (`COM_INIT_DB`), so an unverified client learns nothing about which exist, and a wrong one gets the backend's own error.
+
+## 🚨 The Postgres proxy tells a token from a password by its shape
+
+RDS asks a member of `rds_iam` for cleartext (the token) and everyone else for SCRAM, so a token sent for anyone else would be tried as a password. The proxy instead asks **every TLS client** for cleartext (`pgLogin.overTLS`), so a token is recognized whoever it names (`isRDSToken`), and logs in to the backend's Unix socket **as the startup's user**, replaying its startup packet:
+
+- **IAM users are `rds_iam` members**, whom `pg_hba.conf` lets in over the socket by `peer` for the proxy's OS user only (`trust` on 14 and 15, whose `pg_ident.conf` cannot name `+rds_iam`; the socket's `0770` is the gate there). Postgres answers such a login `AuthenticationOk` at once and anyone else with a password challenge: one backend login tells the two kinds apart, as with MySQL. See blairham/kind-aws#52 for the measurements.
+- A **token** is verified before the backend is dialed. If Postgres then wants a password, the user is not in `rds_iam` (or does not exist): the proxy closes that login and refuses at the IAM layer, and 🚨 the token never reaches Postgres, not even as a SCRAM proof (`TestATokenForAUserOutsideRdsIamNeverReachesTheBackend`).
+- **Anything else is a password**: the proxy answers the backend's SCRAM-SHA-256 (or cleartext; never md5) with it (`scramLogin`, pinned to RFC 7677's exchange). Unlike MySQL, it does hash the password, because the client's SCRAM could not tell it whether a token was inside. If Postgres let the proxy in by peer instead, the user is in `rds_iam`, and a password login for it is refused.
+- A client **without TLS** is never asked for cleartext (`TestNoTokenIsAskedForInTheClear`): an `rds_iam` member is refused, and anyone else's exchange is relayed end to end. `-pg-force-ssl` (RDS's `rds.force_ssl`) refuses it with pg_hba's own message first.
+- After `AuthenticationOk` the splice is opaque: Postgres has no protocol-level change of user inside a session. A `CancelRequest` (in the clear or after `SSLRequest`) goes to the backend as is; the key the client holds is the backend's own.
 
 ## Testing
 

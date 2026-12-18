@@ -43,7 +43,15 @@ func runProxy(args []string) error {
 
 		pgListen  = fs.String("pg-listen", "", "serve the Postgres proxy here, e.g. :5432")
 		pgBackend = fs.String("pg-backend", envOr("LOCALIAM_PG_BACKEND", "127.0.0.1:5433"),
-			"the real Postgres, normally on loopback in this pod")
+			"the real Postgres's TCP address, when -pg-backend-socket is not set; a trust backend makes every user an IAM user")
+		pgSocket = fs.String("pg-backend-socket", envOr("LOCALIAM_PG_BACKEND_SOCKET", ""),
+			"the real Postgres's Unix socket file (.../.s.PGSQL.5432), shared with this container; "+
+				"pg_hba.conf lets rds_iam members in over it by peer for this process's OS user, everyone else by password")
+		pgCert = fs.String("pg-tls-cert", "",
+			"PEM certificate presented to Postgres clients, re-read for renewals; empty generates a self-signed one")
+		pgKey      = fs.String("pg-tls-key", "", "PEM private key for -pg-tls-cert")
+		pgForceSSL = fs.Bool("pg-force-ssl", false,
+			"refuse Postgres clients without TLS, as RDS's rds.force_ssl does")
 		// The RDS token is signed against the host:port the WORKLOAD was
 		// configured with — which in a cluster is a templated FQDN, so it can
 		// only arrive through the environment.
@@ -102,8 +110,13 @@ func runProxy(args []string) error {
 	errCh := make(chan error, 4)
 
 	if *pgListen != "" {
+		pgTLS, err := fileTLS(*pgCert, *pgKey)
+		if err != nil {
+			return err
+		}
 		pp, err := proxy.NewPostgres(proxy.PostgresOptions{
-			Verify: v, Listen: *pgListen, Backend: *pgBackend, Host: *pgHost, Port: *pgPort,
+			TLS: pgTLS, Verify: v, Listen: *pgListen, Backend: *pgBackend, BackendSocket: *pgSocket,
+			Host: *pgHost, Port: *pgPort, ForceSSL: *pgForceSSL,
 		})
 		if err != nil {
 			return err
@@ -112,7 +125,7 @@ func runProxy(args []string) error {
 	}
 
 	if *myListen != "" {
-		myTLS, err := mysqlTLS(*myCert, *myKey)
+		myTLS, err := fileTLS(*myCert, *myKey)
 		if err != nil {
 			return err
 		}
@@ -155,9 +168,9 @@ func runProxy(args []string) error {
 	return <-errCh
 }
 
-// mysqlTLS is the certificate MySQL clients are shown: the operator's, with
-// its renewals, or nil for a self-signed one.
-func mysqlTLS(certFile, keyFile string) (*tls.Config, error) {
+// fileTLS is the certificate MySQL and Postgres clients are shown: the
+// operator's, with its renewals, or nil for a self-signed one.
+func fileTLS(certFile, keyFile string) (*tls.Config, error) {
 	if certFile == "" && keyFile == "" {
 		return nil, nil //nolint:nilnil // nil is NewMySQL's "generate one"
 	}
