@@ -30,7 +30,7 @@ const (
 
 	pgAuthOK                = 0
 	pgAuthCleartextPassword = 3
-	pgAuthMD5Password       = 5
+	pgAuthMD5Password       = 5 // relayed for a client without TLS, never answered
 	pgAuthSASL              = 10
 	pgAuthSASLContinue      = 11
 	pgAuthSASLFinal         = 12
@@ -416,8 +416,8 @@ func writeMessage(conn io.Writer, m pgMessage) error {
 	return err
 }
 
-// readPasswordMessage reads the 'p' message answering a cleartext request.
-func readPasswordMessage(conn net.Conn) (string, error) {
+// readCleartextReply reads the 'p' message answering a cleartext request.
+func readCleartextReply(conn net.Conn) (string, error) {
 	m, err := readMessage(conn)
 	if err != nil {
 		return "", err

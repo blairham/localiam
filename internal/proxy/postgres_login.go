@@ -7,13 +7,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/hmac"
-	"crypto/md5" //nolint:gosec // Postgres's md5 password method is MD5 by definition
 	"crypto/pbkdf2"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
@@ -48,15 +46,15 @@ func (l *pgLogin) overTLS(ctx context.Context) net.Conn {
 		l.p.log.Debug("localiam: writing auth request", "error", err)
 		return nil
 	}
-	password, err := readPasswordMessage(l.client)
+	reply, err := readCleartextReply(l.client)
 	if err != nil {
 		l.p.log.Debug("localiam: reading password message", "error", err)
 		return nil
 	}
-	if isRDSToken(password) {
-		return l.withToken(ctx, password)
+	if isRDSToken(reply) {
+		return l.withToken(ctx, reply)
 	}
-	return l.withPassword(ctx, password)
+	return l.withPassword(ctx, reply)
 }
 
 // withToken verifies the token, then logs in as its user over the socket,
@@ -95,8 +93,11 @@ func (l *pgLogin) withToken(ctx context.Context, token string) net.Conn {
 }
 
 // withPassword logs in as the user with the client's password, answering the
-// backend's challenge itself.
-func (l *pgLogin) withPassword(ctx context.Context, password string) net.Conn {
+// backend's challenge itself: SCRAM-SHA-256, which the pg_hba.conf kind-aws
+// writes asks for, or cleartext. md5, which Postgres 18 deprecates, is not
+// answered: a role whose password is an md5 hash is refused, as it is under a
+// scram-sha-256 rule.
+func (l *pgLogin) withPassword(ctx context.Context, cleartext string) net.Conn {
 	be, msg, ok := l.begin(ctx)
 	if !ok {
 		return nil
@@ -119,11 +120,9 @@ func (l *pgLogin) withPassword(ctx context.Context, password string) net.Conn {
 			l.p.log.Info("localiam: postgres password login accepted", "dbUser", l.user, "remote", l.remote())
 			return be
 		case pgAuthCleartextPassword:
-			err = writeMessage(be, passwordMessage([]byte(password+"\x00")))
-		case pgAuthMD5Password:
-			err = writeMessage(be, passwordMessage(md5Response(l.user, password, msg.body[4:])))
+			err = writeMessage(be, passwordMessage([]byte(cleartext+"\x00")))
 		case pgAuthSASL:
-			msg, err = scramLogin(be, msg, password)
+			msg, err = scramLogin(be, msg, cleartext)
 			if err == nil {
 				continue
 			}
@@ -271,13 +270,6 @@ func isRDSToken(s string) bool {
 }
 
 func passwordMessage(body []byte) pgMessage { return pgMessage{typ: pgMsgPassword, body: body} }
-
-// md5Response is Postgres's md5 method: "md5" + md5(md5(password + user) + salt).
-func md5Response(user, password string, salt []byte) []byte {
-	inner := md5.Sum([]byte(password + user))                               //nolint:gosec // the protocol's
-	outer := md5.Sum(append([]byte(hex.EncodeToString(inner[:])), salt...)) //nolint:gosec // the protocol's
-	return append([]byte("md5"+hex.EncodeToString(outer[:])), 0)
-}
 
 const scramMechanism = "SCRAM-SHA-256"
 
