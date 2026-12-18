@@ -10,6 +10,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"strings"
 	"testing"
@@ -54,6 +55,7 @@ type myHarnessOpts struct {
 	tls        *tls.Config
 	backendTLS *tls.Config
 	now        func() time.Time
+	logs       *syncBuffer
 }
 
 // myHarness is the proxy in front of a fake backend. Given o.backendTLS, the
@@ -74,10 +76,14 @@ func myProxyIn(t *testing.T, backendAddr, socket string, o myHarnessOpts) string
 	if o.now == nil {
 		o.now = func() time.Time { return time.Now().UTC() }
 	}
-	p, err := proxy.NewMySQL(proxy.MySQLOptions{
+	opts := proxy.MySQLOptions{
 		Verify: myVerifier{store: store, now: o.now}, Backend: backendAddr, BackendSocket: socket,
 		BackendTLS: o.backendTLS, Host: myHost, Port: myPort, TLS: o.tls,
-	})
+	}
+	if o.logs != nil {
+		opts.Logger = slog.New(slog.NewTextHandler(o.logs, nil))
+	}
+	p, err := proxy.NewMySQL(opts)
 	if err != nil {
 		t.Fatalf("NewMySQL: %v", err)
 	}

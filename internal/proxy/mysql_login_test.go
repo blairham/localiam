@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"strings"
 	"testing"
 	"time"
 
@@ -309,5 +310,39 @@ func TestMySQLStreamsWhatIsNotACommand(t *testing.T) {
 	}
 	if got := <-be.commands; !bytes.Equal(got, []byte{0x11}) { // the one numbered 0
 		t.Errorf("the backend got %q", got)
+	}
+}
+
+// TestMySQLNeverRelaysATokenAsAPassword is localiam#81: a valid token for a
+// user that is not an IAM user (one with a password, or one never created) is
+// refused at the IAM layer, and mysqld never receives it as a password.
+func TestMySQLNeverRelaysATokenAsAPassword(t *testing.T) {
+	t.Parallel()
+	for _, user := range []string{myReporter, "never_created"} {
+		t.Run(user, func(t *testing.T) {
+			t.Parallel()
+			logs := &syncBuffer{}
+			addr, be := myHarness(t, myHarnessOpts{logs: logs})
+			cfg := mysql.NewConfig()
+			cfg.User, cfg.Net, cfg.Addr = user, "tcp", addr
+			cfg.Passwd = myToken(t, fmt.Sprintf("%s:%d", myHost, myPort), user)
+			cfg.AllowCleartextPasswords = true
+			cfg.TLS = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // the IAM client posture
+			conn, err := mysql.NewConnector(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			db := sql.OpenDB(conn)
+			defer func() { _ = db.Close() }()
+			wantAccessDenied(t, db.PingContext(context.Background()))
+			select {
+			case got := <-be.cleartext:
+				t.Fatalf("the backend received %q as a password", got)
+			default:
+			}
+			if !strings.Contains(logs.String(), "not an IAM user") {
+				t.Errorf("no IAM refusal logged: %s", logs.String())
+			}
+		})
 	}
 }
