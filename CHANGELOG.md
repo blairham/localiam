@@ -9,6 +9,22 @@ The project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 The sections for v0.0.4 and earlier were reconstructed from those releases'
 notes when this file was started.
 
+## [0.3.0](https://github.com/blairham/localiam/compare/v0.2.0...v0.3.0) (2026-12-18)
+
+
+### ⚠ BREAKING CHANGES
+
+* **proxy:** Postgres IAM users are rds_iam roles, beside password logins ([#82](https://github.com/blairham/localiam/issues/82))
+
+### Added
+
+* **proxy:** Postgres IAM users are rds_iam roles, beside password logins ([#82](https://github.com/blairham/localiam/issues/82)) ([497eb3e](https://github.com/blairham/localiam/commit/497eb3ef73b5c538a9efe1ba385ccabc2a615d4a))
+
+
+### Fixed
+
+* **proxy:** never relay an RDS IAM token to MySQL as a password ([#84](https://github.com/blairham/localiam/issues/84)) ([737d37b](https://github.com/blairham/localiam/commit/737d37b653cfeb3bb21bcfbeaf653e885aeb48d9)), closes [#81](https://github.com/blairham/localiam/issues/81)
+
 ## [0.2.0](https://github.com/blairham/localiam/compare/v0.1.0...v0.2.0) (2026-12-17)
 
 
