@@ -82,6 +82,11 @@ func runProxy(args []string) error {
 		kafkaListen  = fs.String("kafka-listen", "", "serve the Kafka proxy here, e.g. :9094")
 		kafkaBackend = fs.String("kafka-backend", envOr("LOCALIAM_KAFKA_BACKEND", "127.0.0.1:9095"),
 			"the broker's PLAINTEXT listener, normally on loopback in this pod")
+		kafkaBackendUser = fs.String(
+			"kafka-backend-user",
+			envOr("LOCALIAM_KAFKA_BACKEND_USER", ""),
+			"log in to a SASL_PLAINTEXT -kafka-backend as this user (SASL/PLAIN, password from LOCALIAM_KAFKA_BACKEND_PASSWORD) once a client has authenticated; empty connects anonymously (env: LOCALIAM_KAFKA_BACKEND_USER)",
+		)
 		kafkaCert = fs.String("kafka-tls-cert", "", "PEM certificate presented to Kafka clients")
 		kafkaKey  = fs.String("kafka-tls-key", "", "PEM private key for -kafka-tls-cert")
 		// The hostname CLIENTS dial, which is what their MSK token is signed
@@ -157,7 +162,7 @@ func runProxy(args []string) error {
 	}
 
 	if *kafkaListen != "" {
-		kp, err := newKafkaProxy(v, *kafkaListen, *kafkaBackend, *kafkaHost, *kafkaCert, *kafkaKey)
+		kp, err := newKafkaProxy(v, *kafkaListen, *kafkaBackend, *kafkaHost, *kafkaCert, *kafkaKey, *kafkaBackendUser)
 		if err != nil {
 			return err
 		}
@@ -221,8 +226,17 @@ type kafkaGate interface {
 // newKafkaProxy builds the Kafka terminator, loading an operator-supplied
 // keypair when one is named. Split out of runProxy purely for length.
 func newKafkaProxy(
-	v kafkaGate, listen, backend, host, certFile, keyFile string,
+	v kafkaGate, listen, backend, host, certFile, keyFile, backendUser string,
 ) (*proxy.Kafka, error) {
+	var login *proxy.BackendLogin
+	if backendUser != "" {
+		// The password only from the environment: a flag is in every ps listing.
+		pw := os.Getenv("LOCALIAM_KAFKA_BACKEND_PASSWORD")
+		if pw == "" {
+			return nil, errors.New("proxy: -kafka-backend-user needs LOCALIAM_KAFKA_BACKEND_PASSWORD")
+		}
+		login = &proxy.BackendLogin{Username: backendUser, Password: pw}
+	}
 	// A list names every broker one proxy spec serves; the first is the
 	// default, and the certificate's name when the proxy makes its own.
 	hosts := splitList(host)
@@ -243,6 +257,7 @@ func newKafkaProxy(
 	}
 	return proxy.NewKafka(proxy.KafkaOptions{
 		Verify: v, Authorize: v, Listen: listen, Backend: backend, TLS: tlsCfg, Host: first, Hosts: hosts,
+		BackendLogin: login,
 	})
 }
 

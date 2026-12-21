@@ -254,7 +254,7 @@ func startProxies(ctx context.Context, f serverFlags, v localVerifier, errCh cha
 	}
 
 	if f.kafkaListen != "" {
-		kp, err := newKafkaProxy(v, f.kafkaListen, f.kafkaBackend, "", f.kafkaCert, f.kafkaKey)
+		kp, err := newKafkaProxy(v, f.kafkaListen, f.kafkaBackend, "", f.kafkaCert, f.kafkaKey, "")
 		if err != nil {
 			return err
 		}

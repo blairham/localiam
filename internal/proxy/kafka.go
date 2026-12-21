@@ -80,6 +80,10 @@ type KafkaOptions struct {
 	// answered with the Kafka authorization error instead of reaching the
 	// broker. Nil keeps the original behavior — authenticate, then splice.
 	Authorize KafkaAuthorizer
+	// BackendLogin, when set, is the broker user the proxy logs in as after
+	// a client authenticates (SASL/PLAIN). Nil connects as the listener's
+	// anonymous user, as before.
+	BackendLogin *BackendLogin
 }
 
 // Kafka is the MSK-IAM-terminating proxy.
@@ -188,6 +192,12 @@ func (p *Kafka) handle(ctx context.Context, client net.Conn) {
 		}
 		if !authenticated {
 			continue
+		}
+		if p.opts.BackendLogin != nil {
+			if err := p.loginBackend(backend); err != nil {
+				p.log.Error("localiam: logging in to the kafka backend", "backend", p.opts.Backend, "error", err)
+				return
+			}
 		}
 		if p.opts.Authorize != nil {
 			p.enforce(ctx, client, backend, id)

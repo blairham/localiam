@@ -212,6 +212,16 @@ kubectl create secret generic localiam-kafka-tls --from-file=certs/
 Mount `server.pem`/`server-key.pem` into the proxy, `ca.pem` into each client,
 and set the clients' `SSL_CERT_FILE` to it.
 
+A PLAINTEXT backend sees every proxied client as `User:ANONYMOUS`, which is also
+what the broker's unauthenticated clients are. When the broker runs an authorizer,
+make the backend listener `SASL_PLAINTEXT` with PLAIN, give the proxy a broker
+user of its own with `-kafka-backend-user=<user>` (password in
+`LOCALIAM_KAFKA_BACKEND_PASSWORD`; env `LOCALIAM_KAFKA_BACKEND_USER` also works),
+and make that user a super user (`super.users=User:<user>`): the proxy logs in as it
+after each client authenticates, before the client's requests reach the broker,
+so the proxy's clients, which the proxy has authorized itself, are not held to
+the broker's ACLs (as IAM clients are not on MSK).
+
 The proxy enforces each service's topics, groups and transactional ids; see
 [Policy](reference/policy.md#kafka-per-operation).
 
