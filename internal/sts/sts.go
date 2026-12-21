@@ -151,17 +151,22 @@ func (h *Handler) answerIssue(w http.ResponseWriter, reqID, action string, p ver
 		out  any
 		aerr *apiError
 	)
+	// The logged name is a literal, never the request's Action: log lines carry
+	// nothing the caller wrote but what oneLine has cleaned.
+	name := "GetSessionToken"
 	if action == "AssumeRole" {
+		name = "AssumeRole"
 		out, aerr = h.assumeRole(p, params)
 	} else {
 		out, aerr = h.getSessionToken(p, params)
 	}
 	if aerr != nil {
-		h.Log.Info("localiam: sts "+action+" refused", "code", aerr.code, "arn", oneLine(CallerIdentity(p).Arn))
+		h.Log.Info("localiam: sts call refused", "action", name, "code", aerr.code,
+			"arn", oneLine(CallerIdentity(p).Arn))
 		writeError(w, reqID, aerr.status, aerr.code, aerr.msg)
 		return
 	}
-	h.Log.Info("localiam: sts "+action, "arn", oneLine(CallerIdentity(p).Arn),
+	h.Log.Info("localiam: sts credential issued", "action", name, "arn", oneLine(CallerIdentity(p).Arn),
 		"role", oneLine(params.Get("RoleArn")))
 	switch r := out.(type) {
 	case assumeRoleResponse:
