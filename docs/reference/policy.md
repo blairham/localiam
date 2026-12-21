@@ -36,6 +36,7 @@ podIdentity:
 |---|---|---|
 | `podIdentity.permissions` | map | **Absent means unrestricted** — see below. |
 | `…elastiCache` | bool | May authenticate to Redis (`elasticache:Connect`). |
+| `…elastiCacheUsers` | list | Narrows `elastiCache` to these ElastiCache users (patterns), as a grant naming user ARNs does. Empty or absent: any user. Without `elastiCache` it grants nothing. |
 | `…rds.dbUser` | string | The database user the service may connect as. `"*"` means any. Empty or absent means none. |
 | `…rds.dbUsers` | list | More users the service may connect as, beside `dbUser`, for a role whose `rds-db:connect` names several. `"*"` means any. |
 | `…rds.database` | string | Accepted, **not enforced** — database grants live in Postgres itself. |
@@ -73,7 +74,7 @@ model exists to catch.
 
 | Store | Checked at connect, by `/v1/verify` | Per-operation |
 |---|---|---|
-| Redis | `elastiCache` | nothing finer exists in IAM |
+| Redis | `elastiCache`, and `elastiCacheUsers` names the user in the login | the backend's ACL for that user, untouched |
 | Postgres, MySQL | `rds.dbUser` or `rds.dbUsers` names the user in the login | the database's `GRANT`s, untouched; the MySQL session is that user's |
 | Kafka | `msk.cluster` | every topic, group and transactional id, checked by the Kafka proxy — see below |
 

@@ -27,7 +27,7 @@ func TestTheSharedRoleGrantsEverything(t *testing.T) {
 	t.Parallel()
 	s := load(t, "shared-role")
 
-	if !s.MayConnectRedis() || !s.MayConnectKafka() || !s.MayConnectPostgresAs("anyone") {
+	if !s.MayConnectRedisAs("app") || !s.MayConnectKafka() || !s.MayConnectPostgresAs("anyone") {
 		t.Error("the shared role should grant every connect")
 	}
 	if !s.MayReadTopic("anything") || !s.MayWriteTopic("anything") || !s.MayUseGroup("anything") {
@@ -54,7 +54,7 @@ func TestDeclaringOnePermissionRevokesTheRest(t *testing.T) {
 	if s.MayConnectPostgresAs("processor_app") {
 		t.Error("an undeclared rds grant must NOT survive the role swap")
 	}
-	if s.MayConnectRedis() {
+	if s.MayConnectRedisAs("app") {
 		t.Error("an undeclared elastiCache grant must NOT survive the role swap")
 	}
 }
@@ -69,7 +69,7 @@ func TestTopicsShorthandGrantsBothDirections(t *testing.T) {
 	if s.MayReadTopic("not-granted") || s.MayWriteTopic("not-granted") {
 		t.Error("an unlisted topic must be denied")
 	}
-	if !s.MayConnectRedis() {
+	if !s.MayConnectRedisAs("app") {
 		t.Error("elastiCache: true should grant Redis connect")
 	}
 }
@@ -181,5 +181,24 @@ podIdentity:
 		if s.MayConnectPostgresAs(u) {
 			t.Errorf("%q is not listed and must be denied", u)
 		}
+	}
+}
+
+// elastiCacheUsers narrows elastiCache to the users it names, by pattern, as a
+// grant naming ElastiCache user ARNs does; without elastiCache it grants
+// nothing.
+func TestElastiCacheUsersNarrowTheGrant(t *testing.T) {
+	t.Parallel()
+	s := &policy.Spec{PodIdentity: &policy.PodIdentity{Permissions: &policy.Permissions{
+		ElastiCache: true, ElastiCacheUsers: []string{"app", "batch-*"},
+	}}}
+	for user, want := range map[string]bool{"app": true, "batch-1": true, "admin": false, "": false} {
+		if got := s.MayConnectRedisAs(user); got != want {
+			t.Errorf("as %q: %v, want %v", user, got, want)
+		}
+	}
+	s.PodIdentity.Permissions.ElastiCache = false
+	if s.MayConnectRedisAs("app") {
+		t.Error("elastiCacheUsers without elastiCache granted connect")
 	}
 }

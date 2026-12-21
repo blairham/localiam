@@ -58,6 +58,9 @@ type Permissions struct {
 	MSK         *MSK `yaml:"msk"`
 	RDS         *RDS `yaml:"rds"`
 	ElastiCache bool `yaml:"elastiCache"`
+	// ElastiCacheUsers narrows elastiCache to these ElastiCache users (patterns),
+	// as an elasticache:Connect grant naming user ARNs does. Empty: any user.
+	ElastiCacheUsers []string `yaml:"elastiCacheUsers"`
 }
 
 // MSK mirrors `podIdentity.permissions.msk`.
@@ -139,12 +142,15 @@ func (s *Spec) perms() *Permissions {
 	return s.PodIdentity.Permissions
 }
 
-// MayConnectRedis reports whether the service may authenticate to ElastiCache.
-func (s *Spec) MayConnectRedis() bool {
+// MayConnectRedisAs reports whether the service may authenticate to
+// ElastiCache as user: elastiCache, and when elastiCacheUsers is set, a user
+// it names.
+func (s *Spec) MayConnectRedisAs(user string) bool {
 	if s.unrestricted() {
 		return true
 	}
-	return s.perms().ElastiCache
+	p := s.perms()
+	return p.ElastiCache && (len(p.ElastiCacheUsers) == 0 || matchAny(p.ElastiCacheUsers, user))
 }
 
 // MayConnectPostgresAs reports whether the service may connect as dbUser. A

@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	"github.com/blairham/localiam/internal/client"
@@ -93,6 +94,14 @@ func runProxy(args []string) error {
 			"the real Redis, normally on loopback in this pod")
 		redisGroup = fs.String("redis-replication-group", "",
 			"ElastiCache replication group id the token must be signed against")
+		redisCert = fs.String("redis-tls-cert", "", "PEM certificate presented to Redis clients; empty serves plaintext")
+		redisKey  = fs.String("redis-tls-key", "", "PEM private key for -redis-tls-cert")
+		redisIAM  = fs.String("redis-iam-users", envOr("LOCALIAM_REDIS_IAM_USERS", ""),
+			"comma-separated users that log in by IAM token; others go to the backend as they are "+
+				"(empty: every login is IAM) (env: LOCALIAM_REDIS_IAM_USERS)")
+		redisBackendPass = fs.String("redis-backend-password", envOr("LOCALIAM_REDIS_BACKEND_PASSWORD", ""),
+			"the password the proxy logs a verified IAM user in to the backend with, as that user "+
+				"(env: LOCALIAM_REDIS_BACKEND_PASSWORD, which keeps it out of the process list)")
 	)
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -153,9 +162,14 @@ func runProxy(args []string) error {
 	}
 
 	if *redisListen != "" {
+		redisTLS, err := redisServerTLS(*redisCert, *redisKey)
+		if err != nil {
+			return err
+		}
 		rp, err := proxy.NewRedis(proxy.RedisOptions{
 			Verify: v, Listen: *redisListen, Backend: *redisBackend,
 			ReplicationGroupID: *redisGroup,
+			TLS:                redisTLS, IAMUsers: splitList(*redisIAM), BackendPassword: *redisBackendPass,
 		})
 		if err != nil {
 			return err
@@ -217,4 +231,29 @@ func newKafkaProxy(
 	return proxy.NewKafka(proxy.KafkaOptions{
 		Verify: v, Authorize: v, Listen: listen, Backend: backend, TLS: tlsCfg, Host: host,
 	})
+}
+
+// redisServerTLS is the certificate Redis clients are shown, or nil for
+// plaintext. Unlike MySQL and Postgres there is no self-signed fallback: a
+// Redis client asks for TLS by dialing it, so the proxy serves one or the other.
+func redisServerTLS(certFile, keyFile string) (*tls.Config, error) {
+	if certFile == "" && keyFile == "" {
+		return nil, nil //nolint:nilnil // nil is plaintext
+	}
+	cert, err := tls.LoadX509KeyPair(certFile, keyFile)
+	if err != nil {
+		return nil, fmt.Errorf("loading redis tls keypair: %w", err)
+	}
+	return &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{cert}}, nil
+}
+
+// splitList is a comma-separated flag's entries, trimmed, without empties.
+func splitList(s string) []string {
+	var out []string
+	for f := range strings.SplitSeq(s, ",") {
+		if f = strings.TrimSpace(f); f != "" {
+			out = append(out, f)
+		}
+	}
+	return out
 }
