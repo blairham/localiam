@@ -52,6 +52,13 @@ const Version = "2011-06-15"
 // xmlns is the namespace every STS response carries.
 const xmlns = "https://sts.amazonaws.com/doc/" + Version + "/"
 
+// The actions answered.
+const (
+	actionGetCallerIdentity = "GetCallerIdentity"
+	actionAssumeRole        = "AssumeRole"
+	actionGetSessionToken   = "GetSessionToken"
+)
+
 // codeBadSignature is AWS's code for every signature it will not accept,
 // stale ones included.
 const codeBadSignature = "SignatureDoesNotMatch"
@@ -108,7 +115,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	action := params.Get("Action")
-	if action != "GetCallerIdentity" && action != "AssumeRole" && action != "GetSessionToken" {
+	if action != actionGetCallerIdentity && action != actionAssumeRole && action != actionGetSessionToken {
 		writeError(w, reqID, http.StatusBadRequest, "InvalidAction",
 			fmt.Sprintf("Could not find operation %s for version %s", action, Version))
 		return
@@ -121,7 +128,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, reqID, status, code, msg)
 		return
 	}
-	if action != "GetCallerIdentity" {
+	if action != actionGetCallerIdentity {
 		h.answerIssue(w, reqID, action, p, params)
 		return
 	}
@@ -153,9 +160,9 @@ func (h *Handler) answerIssue(w http.ResponseWriter, reqID, action string, p ver
 	)
 	// The logged name is a literal, never the request's Action: log lines carry
 	// nothing the caller wrote but what oneLine has cleaned.
-	name := "GetSessionToken"
-	if action == "AssumeRole" {
-		name = "AssumeRole"
+	name := actionGetSessionToken
+	if action == actionAssumeRole {
+		name = actionAssumeRole
 		out, aerr = h.assumeRole(p, params)
 	} else {
 		out, aerr = h.getSessionToken(p, params)
