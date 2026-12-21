@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/blairham/localiam/internal/server"
+	"github.com/blairham/localiam/internal/sts"
 	"github.com/blairham/localiam/verify"
 )
 
@@ -220,5 +221,42 @@ func TestReloadTakesUpARotatedSessionKey(t *testing.T) {
 	}
 	if got := configState(t, srv).Files[files.sessionKey]; got != sha(k2) {
 		t.Errorf("held session key digest %q, want the rotated key's", got)
+	}
+}
+
+// The trust file is reloaded like the others: a role added to it may be
+// assumed without a restart, and one that does not parse keeps the held trust.
+func TestReloadTakesUpTheTrustFile(t *testing.T) {
+	t.Parallel()
+	vol := newSecretVolume(t)
+	const reader, writer = "arn:aws:iam::1:role/reader", "arn:aws:iam::1:role/writer"
+	vol.write(map[string]string{"trust.yaml": "roles:\n  " + reader + ": [arn:aws:iam::1:role/a]\n"})
+	files := configFiles{trust: filepath.Join(vol.dir, "trust.yaml")}
+	snap, cfg, err := (&reloader{files: files}).load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := verify.NewStore()
+	h := sts.New(store)
+	r := &reloader{files: files, store: store, sts: h, now: time.Now}
+	r.apply(snap, cfg)
+	if !h.Trust().Allows(keyA, reader) || h.Trust().Allows(keyA, writer) {
+		t.Fatal("the first load is not the trust held")
+	}
+
+	vol.write(map[string]string{"trust.yaml": "roles:\n  " + writer + ": [arn:aws:iam::1:role/a]\n"})
+	if changed, err := r.reload(); !changed || err != nil {
+		t.Fatalf("reload = %v, %v", changed, err)
+	}
+	if h.Trust().Allows(keyA, reader) || !h.Trust().Allows(keyA, writer) {
+		t.Error("the reloaded trust is not held")
+	}
+
+	vol.write(map[string]string{"trust.yaml": "roles:\n  arn:aws:iam::1:user/x: []\n"})
+	if _, err := r.reload(); err == nil {
+		t.Fatal("a trust naming a user parsed")
+	}
+	if !h.Trust().Allows(keyA, writer) {
+		t.Error("a trust that does not parse replaced the held one")
 	}
 }

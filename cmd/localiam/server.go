@@ -97,6 +97,7 @@ type serverFlags struct {
 	stsListen    string
 	sessionKey   string
 	sessionIss   string
+	trust        string
 	pgPort       int
 	reload       time.Duration
 }
@@ -123,12 +124,18 @@ func parseServerFlags(args []string) (serverFlags, error) {
 	fs.StringVar(&f.sessionIss, "session-issuer", "",
 		"the issuer a session token must name (required with -session-key-file)")
 
+	fs.StringVar(&f.trust, "trust-file", "",
+		"YAML file naming, per role ARN, the principals that may sts:AssumeRole it (see sts.Trust); "+
+			"without it no role may be assumed")
+
 	fs.DurationVar(&f.reload, "reload-interval", 0,
-		"re-read -principals, -specs and -session-key-file this often and take up a change without a restart; "+
+		"re-read -principals, -specs, -session-key-file and -trust-file this often and take up a change "+
+			"without a restart; "+
 			"GET /v1/config answers the SHA-256 of each file held (0 reads them once, at start)")
 
 	fs.StringVar(&f.stsListen, "sts-listen", "",
-		"also serve the STS Query API (GetCallerIdentity) over the principals on this address, "+
+		"also serve the STS Query API (GetCallerIdentity, AssumeRole, GetSessionToken) over the principals "+
+			"on this address, "+
 			"e.g. :8081 (empty disables it)")
 
 	fs.StringVar(&f.redisListen, "redis-proxy-listen", "",
@@ -181,7 +188,9 @@ func runServer(args []string) error {
 	// restartPolicy: Always, Kubernetes 1.29+), which starts before other init
 	// containers and keeps running. That is a change to how the cluster renders its
 	// pods, not one this repo can make.
-	files := configFiles{principals: f.principals, specs: f.specs, sessionKey: f.sessionKey, issuer: f.sessionIss}
+	files := configFiles{
+		principals: f.principals, specs: f.specs, sessionKey: f.sessionKey, issuer: f.sessionIss, trust: f.trust,
+	}
 	snap, cfg, err := (&reloader{files: files}).load()
 	if err != nil {
 		return err
@@ -211,7 +220,8 @@ func runServer(args []string) error {
 	if err != nil {
 		return err
 	}
-	rl := &reloader{files: files, store: store, srv: srv, now: time.Now}
+	stsHandler := sts.New(store)
+	rl := &reloader{files: files, store: store, srv: srv, sts: stsHandler, now: time.Now}
 	rl.apply(snap, cfg)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -231,7 +241,7 @@ func runServer(args []string) error {
 		// The STS stand-in reads the same store the verifiers do, so a key
 		// registered or preloaded here answers GetCallerIdentity too.
 		slog.Info("localiam: sts listening", "addr", f.stsListen)
-		go func() { errCh <- serveCtx(ctx, f.stsListen, sts.New(store)) }()
+		go func() { errCh <- serveCtx(ctx, f.stsListen, stsHandler) }()
 	}
 
 	slog.Info("localiam server listening", "addr", f.listen, "region", f.region)

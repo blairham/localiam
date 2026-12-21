@@ -18,6 +18,7 @@ import (
 
 	"github.com/blairham/localiam/internal/policy"
 	"github.com/blairham/localiam/internal/server"
+	"github.com/blairham/localiam/internal/sts"
 	"github.com/blairham/localiam/verify"
 )
 
@@ -36,6 +37,7 @@ type configFiles struct {
 	specs      string
 	sessionKey string
 	issuer     string
+	trust      string
 }
 
 // snapshot is the configuration files' content, by path.
@@ -51,6 +53,9 @@ func (c configFiles) read() (snapshot, error) {
 	}
 	if c.sessionKey != "" {
 		paths = append(paths, c.sessionKey)
+	}
+	if c.trust != "" {
+		paths = append(paths, c.trust)
 	}
 	if c.specs != "" {
 		specs, err := filepath.Glob(filepath.Join(c.specs, "*.yaml"))
@@ -84,6 +89,8 @@ type loadedConfig struct {
 	// specs is nil when no spec directory is configured: authenticate only.
 	specs      map[string]*policy.Spec
 	sessionKey *verify.SessionKey
+	// trust is nil without a trust file: no role may be assumed.
+	trust      *sts.Trust
 	principals []verify.Principal
 }
 
@@ -103,6 +110,13 @@ func (c configFiles) parse(snap snapshot) (loadedConfig, error) {
 			return out, fmt.Errorf("session key %s: %w", c.sessionKey, err)
 		}
 		out.sessionKey = k
+	}
+	if c.trust != "" {
+		t, err := sts.ParseTrust(snap[c.trust])
+		if err != nil {
+			return out, fmt.Errorf("%s: %w", c.trust, err)
+		}
+		out.trust = t
 	}
 	if c.specs != "" {
 		out.specs = map[string]*policy.Spec{}
@@ -130,6 +144,7 @@ type reloader struct {
 	now     func() time.Time
 	store   *verify.Store
 	srv     *server.Server
+	sts     *sts.Handler
 	held    map[string]string
 	files   configFiles
 	reloads int
@@ -155,6 +170,9 @@ func (r *reloader) apply(snap snapshot, cfg loadedConfig) {
 	}
 	if r.srv != nil {
 		r.srv.SetSpecs(cfg.specs)
+	}
+	if r.sts != nil {
+		r.sts.SetTrust(cfg.trust)
 	}
 	r.held = snap.digests()
 	r.publish("")

@@ -20,10 +20,12 @@
 // that header to learn who holds it. A request with no Authorization header
 // is checked that way (verify.PresignedCall).
 //
-// Only GetCallerIdentity is answered. Every other action is InvalidAction,
-// which is what AWS says for an action it does not have: a client calling
-// AssumeRole here fails loudly rather than getting credentials localiam would
-// have to invent.
+// GetCallerIdentity is answered over the credentials the store holds.
+// AssumeRole and GetSessionToken issue sessions in the format the store's
+// session key verifies (issue.go), decided by a Trust; without a session key
+// they, like every other action, are InvalidAction, which is what AWS says for
+// an action it does not have: a client fails loudly rather than getting
+// credentials nothing could verify.
 package sts
 
 import (
@@ -38,6 +40,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/blairham/localiam/verify"
@@ -48,6 +51,13 @@ const Version = "2011-06-15"
 
 // xmlns is the namespace every STS response carries.
 const xmlns = "https://sts.amazonaws.com/doc/" + Version + "/"
+
+// The actions answered.
+const (
+	actionGetCallerIdentity = "GetCallerIdentity"
+	actionAssumeRole        = "AssumeRole"
+	actionGetSessionToken   = "GetSessionToken"
+)
 
 // codeBadSignature is AWS's code for every signature it will not accept,
 // stale ones included.
@@ -62,6 +72,8 @@ type Handler struct {
 	Store *verify.Store
 	Now   func() time.Time
 	Log   *slog.Logger
+	// trust decides AssumeRole; see SetTrust.
+	trust atomic.Pointer[Trust]
 }
 
 // New returns a Handler over store.
@@ -103,7 +115,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	action := params.Get("Action")
-	if action != "GetCallerIdentity" {
+	if action != actionGetCallerIdentity && action != actionAssumeRole && action != actionGetSessionToken {
 		writeError(w, reqID, http.StatusBadRequest, "InvalidAction",
 			fmt.Sprintf("Could not find operation %s for version %s", action, Version))
 		return
@@ -116,6 +128,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, reqID, status, code, msg)
 		return
 	}
+	if action != actionGetCallerIdentity {
+		h.answerIssue(w, reqID, action, p, params)
+		return
+	}
 	id := CallerIdentity(p)
 	// A session's ARN is its token's claims, which the caller wrote: no line
 	// breaks reach the log.
@@ -126,6 +142,55 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Metadata: responseMetadata{RequestID: reqID},
 	})
 }
+
+// answerIssue answers an action that issues a credential.
+func (h *Handler) answerIssue(w http.ResponseWriter, reqID, action string, p verify.Principal, params url.Values) {
+	// Without a session key there is nothing to sign a credential with, so the
+	// action is one this stand-in does not have, whatever its parameters.
+	if h.Store.SessionKey() == nil {
+		writeError(w, reqID, http.StatusBadRequest, "InvalidAction", fmt.Sprintf(
+			"Could not find operation %s for version %s (localiam issues credentials only with -session-key-file)",
+			action, Version,
+		))
+		return
+	}
+	var (
+		out  any
+		aerr *apiError
+	)
+	// The logged name is a literal, never the request's Action: log lines carry
+	// nothing the caller wrote but what oneLine has cleaned.
+	name := actionGetSessionToken
+	if action == actionAssumeRole {
+		name = actionAssumeRole
+		out, aerr = h.assumeRole(p, params)
+	} else {
+		out, aerr = h.getSessionToken(p, params)
+	}
+	if aerr != nil {
+		h.Log.Info("localiam: sts call refused", "action", name, "code", aerr.code,
+			"arn", oneLine(CallerIdentity(p).Arn))
+		writeError(w, reqID, aerr.status, aerr.code, aerr.msg)
+		return
+	}
+	h.Log.Info("localiam: sts credential issued", "action", name, "arn", oneLine(CallerIdentity(p).Arn),
+		"role", oneLine(params.Get("RoleArn")))
+	switch r := out.(type) {
+	case assumeRoleResponse:
+		r.Metadata = responseMetadata{RequestID: reqID}
+		out = r
+	case getSessionTokenResponse:
+		r.Metadata = responseMetadata{RequestID: reqID}
+		out = r
+	}
+	writeXML(w, http.StatusOK, out)
+}
+
+// SetTrust replaces the trust AssumeRole is decided by; nil trusts nobody.
+func (h *Handler) SetTrust(t *Trust) { h.trust.Store(t) }
+
+// Trust is the trust AssumeRole is decided by, nil when it trusts nobody.
+func (h *Handler) Trust() *Trust { return h.trust.Load() }
 
 // oneLine is s with its line breaks removed, for a log line.
 func oneLine(s string) string {

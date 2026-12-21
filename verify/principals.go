@@ -233,3 +233,10 @@ func ParsePrincipals(raw []byte) ([]Principal, error) {
 	}
 	return ps, nil
 }
+
+// SessionKey is the key the store resolves sessions with, nil without one.
+func (s *Store) SessionKey() *SessionKey {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.sessions
+}
