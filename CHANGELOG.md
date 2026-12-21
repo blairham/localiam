@@ -9,6 +9,13 @@ The project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 The sections for v0.0.4 and earlier were reconstructed from those releases'
 notes when this file was started.
 
+## [0.6.0](https://github.com/blairham/localiam/compare/v0.5.0...v0.6.0) (2026-12-21)
+
+
+### Added
+
+* **proxy:** log in to a SASL_PLAINTEXT Kafka backend as a broker user ([#89](https://github.com/blairham/localiam/issues/89)) ([06d0aad](https://github.com/blairham/localiam/commit/06d0aade49484b4026092d21c9feb962fa0cd7e7))
+
 ## [0.5.0](https://github.com/blairham/localiam/compare/v0.4.0...v0.5.0) (2026-12-21)
 
 
