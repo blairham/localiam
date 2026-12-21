@@ -9,6 +9,14 @@ The project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 The sections for v0.0.4 and earlier were reconstructed from those releases'
 notes when this file was started.
 
+## [0.7.0](https://github.com/blairham/localiam/compare/v0.6.0...v0.7.0) (2026-12-21)
+
+
+### Added
+
+* **sts:** answer AssumeRole and GetSessionToken with session credentials ([#94](https://github.com/blairham/localiam/issues/94)) ([43fd82c](https://github.com/blairham/localiam/commit/43fd82c77aa99f958e383d0f0f14cab9be915c3e))
+* **sts:** answer presigned GetCallerIdentity, the EKS token form ([#92](https://github.com/blairham/localiam/issues/92)) ([f5d2e34](https://github.com/blairham/localiam/commit/f5d2e34c35b30e0ff3f572caa51db41259e2fe32))
+
 ## [0.6.0](https://github.com/blairham/localiam/compare/v0.5.0...v0.6.0) (2026-12-21)
 
 
