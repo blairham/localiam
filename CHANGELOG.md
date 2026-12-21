@@ -9,6 +9,13 @@ The project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 The sections for v0.0.4 and earlier were reconstructed from those releases'
 notes when this file was started.
 
+## [0.5.0](https://github.com/blairham/localiam/compare/v0.4.0...v0.5.0) (2026-12-21)
+
+
+### Added
+
+* **proxy:** one Kafka proxy spec serves every broker, checking the name each client dialed ([#87](https://github.com/blairham/localiam/issues/87)) ([ba721d1](https://github.com/blairham/localiam/commit/ba721d18b9dc6c5f57efbf68292bcbbaf86a2551))
+
 ## [0.4.0](https://github.com/blairham/localiam/compare/v0.3.0...v0.4.0) (2026-12-21)
 
 
