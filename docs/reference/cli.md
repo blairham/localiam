@@ -132,7 +132,7 @@ token against a remote server, then splices the connection through untouched.
 | `-mysql-tls-cert` / `-mysql-tls-key` | | *(self-signed)* | PEM keypair presented to MySQL clients, re-read at every handshake, so a renewal needs no restart. |
 | `-kafka-listen` | | | Serve the Kafka proxy here, e.g. `:9094`. |
 | `-kafka-backend` | `LOCALIAM_KAFKA_BACKEND` | `127.0.0.1:9095` | The broker's PLAINTEXT listener, normally on loopback. |
-| `-kafka-host` | `LOCALIAM_KAFKA_HOST` | | Broker hostname clients dial and sign against. Empty means the AWS regional endpoint. Tokens signed against the regional endpoint are accepted either way, because the Python and Node MSK signers always sign that. |
+| `-kafka-host` | `LOCALIAM_KAFKA_HOST` | | Broker hostname clients dial and sign against. Empty means the AWS regional endpoint. A comma-separated list names every broker one proxy spec serves (a StatefulSet's sidecar): a connection's token must then be signed for the name it dialed (its TLS SNI) when that is in the list, and for the first entry otherwise. Tokens signed against the regional endpoint are accepted either way, because the Python and Node MSK signers always sign that. |
 | `-kafka-tls-cert` / `-kafka-tls-key` | | | PEM keypair presented to Kafka clients. |
 
 At least one of `-redis-listen`, `-pg-listen`, `-mysql-listen`, `-kafka-listen` is required.
