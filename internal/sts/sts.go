@@ -14,6 +14,12 @@
 // signed with SigV4 in the Authorization header. None of them speaks STS over
 // the JSON or CBOR protocols, so neither is served.
 //
+// The other form is a presigned GET: an EKS token (`aws eks get-token`,
+// aws-iam-authenticator) is a GetCallerIdentity URL presigned with
+// x-k8s-aws-id signed, which a Kubernetes authenticator replays to STS with
+// that header to learn who holds it. A request with no Authorization header
+// is checked that way (verify.PresignedCall).
+//
 // Only GetCallerIdentity is answered. Every other action is InvalidAction,
 // which is what AWS says for an action it does not have: a client calling
 // AssumeRole here fails loudly rather than getting credentials localiam would
@@ -72,7 +78,16 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, reqID, http.StatusBadRequest, "MalformedInput", "The request body could not be read.")
 		return
 	}
-	res, err := verify.APICall(r, body, verify.RequestExpectation{Service: "sts"}, h.Store, h.Now())
+	exp := verify.RequestExpectation{Service: "sts"}
+	res, err := verify.APICall(r, body, exp, h.Store, h.Now())
+	token := r.Header.Get("X-Amz-Security-Token")
+	if errors.Is(err, verify.ErrMissingAuth) {
+		// No Authorization header: a presigned call, as an EKS token is
+		// (`aws eks get-token`, aws-iam-authenticator), replayed by whatever
+		// verifies it with the x-k8s-aws-id header it signed.
+		res, err = verify.PresignedCall(r, exp, h.Store, h.Now())
+		token = r.URL.Query().Get("X-Amz-Security-Token")
+	}
 	if err != nil {
 		status, code, msg := errorFor(err)
 		// Only the code: the error quotes the caller's own Authorization
@@ -95,7 +110,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	// APICall just resolved it, a held key or a session token's: an error here
 	// is a principal removed in between, refused as any unknown key is.
-	p, err := h.Store.Resolve(res.AccessKeyID, r.Header.Get("X-Amz-Security-Token"))
+	p, err := h.Store.Resolve(res.AccessKeyID, token)
 	if err != nil {
 		status, code, msg := errorFor(err)
 		writeError(w, reqID, status, code, msg)

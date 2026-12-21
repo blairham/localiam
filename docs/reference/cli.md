@@ -225,6 +225,18 @@ at it with `AWS_ENDPOINT_URL_STS=http://<addr>` (every current SDK and the AWS
 CLI read it). It serves plain HTTP, as an in-cluster endpoint.
 
 Only `GetCallerIdentity` is answered; every other action is `InvalidAction`.
+It is answered signed either way a client signs it: in the `Authorization`
+header, or **presigned** in the query string. The presigned form is an EKS
+token: `aws eks get-token` and aws-iam-authenticator presign a
+`GET /?Action=GetCallerIdentity` with `x-k8s-aws-id` (the cluster's name)
+signed, and whatever verifies the token (a Kubernetes authentication webhook)
+replays the URL with that header to learn who holds it. Decode the token
+(`k8s-aws-v1.` then base64url) to the URL, point its host at `-sts-listen`,
+and send it with the `x-k8s-aws-id` header: a token for another cluster, or
+replayed without the header, is `SignatureDoesNotMatch`. A presigned URL with
+no `X-Amz-Expires` (the Go SDK's presigner writes none) is good for 15
+minutes.
+
 The answer follows the principal's `arn`:
 
 | `arn` | `Arn` answered | `UserId` |
