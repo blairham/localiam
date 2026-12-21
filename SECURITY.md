@@ -24,8 +24,10 @@ It is **not** an authentication system for anything you care about:
   MySQL the socket and that OS user, must never be reachable except through
   the proxy.
 - With `-sts-listen`, `localiam server` answers STS `GetCallerIdentity` for
-  the credentials it holds, over plain HTTP. It issues nothing: every other
-  STS action, `AssumeRole` included, is refused.
+  the credentials it holds, over plain HTTP. With `-session-key-file` it also
+  answers `AssumeRole` and `GetSessionToken`, issuing session credentials over
+  that plain HTTP to any caller `-trust-file` names; anyone holding the session
+  key can sign such a credential. Every other STS action is refused.
 - `localiam gen-certs` writes a private key to disk for a throwaway CA.
 - With `LOCALIAM_SHELL_TOKEN` set, `localiam server` mounts `POST /debug/sh`, a
   gated diagnostic shell, on its API port. It cannot exec, write or signal,

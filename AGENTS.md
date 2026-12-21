@@ -58,7 +58,7 @@ internal/                  everything else; promoting out of internal is non-bre
   policy/                  reads podIdentity.permissions from a per-service spec YAML
   proxy/                   auth termination in front of a store (resp, redis, postgres, mysql, kafka)
   server/                  the central half: credential registration + verify/authorize API
-  sts/                     the STS stand-in (`server -sts-listen`): GetCallerIdentity over the same store
+  sts/                     the STS stand-in (`server -sts-listen`): GetCallerIdentity over the same store; AssumeRole and GetSessionToken issue sessions signed with the session key, by a trust file
   client/                  verifier client for a REMOTE localiam server
   shell/                   the gated diagnostic shell (github.com/blairham/sh behind a deny-by-default policy)
 cmd/localiam/              one file per subcommand: agent, server, proxy, gencerts; main.go dispatches

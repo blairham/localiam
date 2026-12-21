@@ -224,10 +224,10 @@ answered here instead of reaching AWS with keys AWS never issued. Point a client
 at it with `AWS_ENDPOINT_URL_STS=http://<addr>` (every current SDK and the AWS
 CLI read it). It serves plain HTTP, as an in-cluster endpoint.
 
-Only `GetCallerIdentity` is answered; every other action is `InvalidAction`.
-It is answered signed either way a client signs it: in the `Authorization`
-header, or **presigned** in the query string. The presigned form is an EKS
-token: `aws eks get-token` and aws-iam-authenticator presign a
+`GetCallerIdentity`, `AssumeRole` and `GetSessionToken` are answered; every
+other action is `InvalidAction`. Each is answered signed either way a client
+signs it: in the `Authorization` header, or **presigned** in the query string.
+The presigned form is an EKS token: `aws eks get-token` and aws-iam-authenticator presign a
 `GET /?Action=GetCallerIdentity` with `x-k8s-aws-id` (the cluster's name)
 signed, and whatever verifies the token (a Kubernetes authentication webhook)
 replays the URL with that header to learn who holds it. Decode the token
@@ -237,7 +237,7 @@ replayed without the header, is `SignatureDoesNotMatch`. A presigned URL with
 no `X-Amz-Expires` (the Go SDK's presigner writes none) is good for 15
 minutes.
 
-The answer follows the principal's `arn`:
+The answer to `GetCallerIdentity` follows the principal's `arn`:
 
 | `arn` | `Arn` answered | `UserId` |
 |---|---|---|
@@ -261,6 +261,53 @@ clock. Refusals carry AWS's codes:
 | unknown access key, or the wrong `sessionToken` for one that has one | `InvalidClientTokenId` |
 | wrong secret, tampered body or host, another service's scope, a stale or future signature | `SignatureDoesNotMatch` |
 | a principal past its `expiration` | `ExpiredToken` |
+
+### AssumeRole and GetSessionToken
+
+Both issue a session credential in the format `-session-key-file` verifies
+(SeaweedFS's stateless STS session), signed with that key: it is registered
+nowhere, and every localiam (and SeaweedFS) holding the key verifies it.
+Without `-session-key-file` there is nothing to sign with, and both stay
+`InvalidAction`.
+
+Who may assume which role is `-trust-file`, the stand-in for the roles' trust
+policies. It names, per role ARN, the principals that may assume it:
+
+```yaml
+roles:
+  arn:aws:iam::111122223333:role/reader:
+    - arn:aws:iam::111122223333:role/app                    # every session of the role
+    - arn:aws:iam::111122223333:user/ci
+    - arn:aws:sts::111122223333:assumed-role/app/batch-*    # some of its sessions
+```
+
+A principal is named by the ARN it was registered with, by the ARN
+`GetCallerIdentity` answers for it, or, for a role's session, by the role's
+ARN without its path. A trailing `*` matches any rest; nothing else is a
+wildcard. A role the file does not name cannot be assumed, and without the file
+none can (`AccessDenied`, in AWS's words). It is not an IAM policy document:
+no conditions, no `Deny`, no service or federated principals. With
+`-reload-interval` it is reloaded like the other files; one that does not
+parse keeps the trust held.
+
+- **AssumeRole** answers `AssumedRoleUser` in the shape `GetCallerIdentity`
+  gives the session (`assumed-role/<name>/<RoleSessionName>`). `DurationSeconds`
+  is 900 to 3600, an hour by default: a role here has the default
+  `MaxSessionDuration`, which is also AWS's cap on a chained role. An issued
+  session may assume the next role, as its trust allows. `RoleSessionName` must
+  match `[\w+=,.@-]{2,64}`. Session tags and session policies are accepted and
+  not applied: what a credential may do on the data planes is its service's
+  spec.
+- **GetSessionToken** answers an IAM user or the root user with a session of
+  itself, 12 hours by default and up to 36. A role's credentials, or a
+  session's, are `AccessDenied`, as in AWS.
+- **An issued session belongs to the caller's service.** A session resolves
+  only while a principal of its service is held, so removing the caller's
+  principal ends the sessions it was issued too, and the data planes authorize
+  it by the caller's spec. A caller with no `service` is refused
+  (`AccessDenied`), since its session would never resolve.
+
+`AssumeRoleWithWebIdentity` (IRSA) is not answered yet.
 
 ## Environment variables, all in one place
 
