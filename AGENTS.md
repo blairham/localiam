@@ -44,7 +44,9 @@ There is no `lint` target: golangci-lint runs as a pre-commit hook and in CI, ne
 verify/                    PUBLIC — the verifier: identity, expiry, scope, signature (stdlib only)
   sigv4.go                 independent SigV4 canonicalization + Verify + validateWindow
   request.go               APICall: header-signed API calls (the STS stand-in's), same key derivation
+  presigned_call.go        PresignedCall: query-presigned API calls with their signed headers (EKS tokens)
   request_test.go          CROSS-CHECK — STS calls captured from the aws CLI, boto3 and the Go SDK
+  presigned_call_test.go   CROSS-CHECK — EKS tokens from `aws eks get-token` and the Go SDK presigner
   principals.go            access key -> secret/ARN/service store, with credential expiry + Sweep
   session.go               session principals: credentials a signed session token carries (SeaweedFS's STS format)
   stores.go                the four token shapes: ElastiCache, RDS, and BOTH MSK mechanisms
