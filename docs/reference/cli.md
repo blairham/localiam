@@ -115,6 +115,9 @@ token against a remote server, then splices the connection through untouched.
 | `-redis-listen` | | | Serve the Redis proxy here, e.g. `:6379`. |
 | `-redis-backend` | `LOCALIAM_REDIS_BACKEND` | `127.0.0.1:6380` | The real Redis, normally on loopback in this pod. |
 | `-redis-replication-group` | | | ElastiCache replication group id tokens must be signed against. |
+| `-redis-tls-cert`, `-redis-tls-key` | | | The PEM certificate and key Redis clients are shown. Empty serves plaintext; ElastiCache IAM needs TLS. |
+| `-redis-iam-users` | `LOCALIAM_REDIS_IAM_USERS` | | Comma-separated users that log in by IAM token. Any other login (the default user's AUTH token, a password user) goes to the backend as it is, and the backend decides, as in an ElastiCache user group that mixes the two. Empty: every login is IAM. |
+| `-redis-backend-password` | `LOCALIAM_REDIS_BACKEND_PASSWORD` | | What the proxy logs a verified IAM user in to the backend with, **as that user**, so the backend's ACL for it applies. Give each IAM user this password on the backend and give it to no one else; the env var keeps it out of the process list. Empty: the backend has no auth. |
 | `-pg-listen` | | | Serve the Postgres proxy here, e.g. `:5432`. |
 | `-pg-backend` | `LOCALIAM_PG_BACKEND` | `127.0.0.1:5433` | The real Postgres, normally on loopback. |
 | `-pg-host` | `LOCALIAM_PG_HOST` | `postgres` | Hostname RDS tokens are signed against. |
@@ -255,6 +258,8 @@ clock. Refusals carry AWS's codes:
 | `LOCALIAM_REGISTER_TOKEN` | agent | `-register-token` |
 | `LOCALIAM_VERIFY_URL` | proxy | `-verify-url` |
 | `LOCALIAM_REDIS_BACKEND` | proxy | `-redis-backend` |
+| `LOCALIAM_REDIS_IAM_USERS` | proxy | `-redis-iam-users` |
+| `LOCALIAM_REDIS_BACKEND_PASSWORD` | proxy | `-redis-backend-password` |
 | `LOCALIAM_PG_BACKEND` | proxy, server | `-pg-backend` |
 | `LOCALIAM_PG_HOST` | proxy, server | `-pg-host` |
 | `LOCALIAM_PG_PORT` | proxy, server | `-pg-port` |

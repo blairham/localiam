@@ -17,11 +17,13 @@ package proxy
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net"
+	"slices"
 	"strings"
 	"time"
 )
@@ -62,6 +64,19 @@ type RedisOptions struct {
 	// the same string the workload is configured with.
 	ReplicationGroupID string
 	DialTimeout        time.Duration
+	// TLS, when set, is what clients are served: ElastiCache IAM
+	// authentication needs transit encryption.
+	TLS *tls.Config
+	// IAMUsers, when set, are the users whose handshake carries an IAM token;
+	// any other handshake (the default user's AUTH token, a password user) is
+	// passed to the backend as it is, and the backend decides, as ElastiCache
+	// does for a user group that mixes the two.
+	IAMUsers []string
+	// BackendPassword, when set, is what the proxy logs a verified IAM user in
+	// to the backend with, as that user (its ACL there applies): a password
+	// only the proxy knows, so a client that reaches the backend through a
+	// passed-on connection cannot become an IAM user by naming one.
+	BackendPassword string
 }
 
 // Redis is the ElastiCache-IAM-terminating proxy.
@@ -94,6 +109,9 @@ func NewRedis(opts RedisOptions) (*Redis, error) {
 
 // Serve accepts connections until ctx is canceled.
 func (p *Redis) Serve(ctx context.Context, ln net.Listener) error {
+	if p.opts.TLS != nil {
+		ln = tls.NewListener(ln, p.opts.TLS)
+	}
 	go func() {
 		<-ctx.Done()
 		if err := ln.Close(); err != nil {
@@ -145,6 +163,10 @@ func (p *Redis) handle(ctx context.Context, client net.Conn) {
 	}
 
 	user, token, forward, ok := parseHandshake(cmd)
+	if len(p.opts.IAMUsers) > 0 && (!ok || !slices.Contains(p.opts.IAMUsers, user)) {
+		p.passOn(ctx, client, br, cmd)
+		return
+	}
 	if !ok {
 		// Anything before authentication gets NOAUTH, which is what a Redis
 		// with an ACL user configured does.
@@ -183,9 +205,18 @@ func (p *Redis) handle(ctx context.Context, client net.Conn) {
 		// workload that is not refreshing.
 		"tokenTTLRemaining", time.Until(id.ExpiresAt).Truncate(time.Second).String())
 
+	if p.opts.BackendPassword != "" {
+		// Logged in as the user, with the proxy's password: the backend's
+		// reply (to AUTH, or to HELLO) is the client's, through the splice.
+		forward = encodeCommand("AUTH", user, p.opts.BackendPassword)
+		if cmd.name() == "HELLO" {
+			forward = encodeCommand("HELLO", cmd.args[1], "AUTH", user, p.opts.BackendPassword)
+		}
+	}
 	if forward != nil {
-		// A HELLO is replayed with its credentials stripped: the backend has no
-		// auth of its own, and its reply flows back through the splice.
+		// A HELLO is replayed with its credentials stripped (or the
+		// backend's login in their place), and its reply flows back through
+		// the splice.
 		if _, err := backend.Write(forward); err != nil {
 			p.log.Error("localiam: forwarding handshake", "error", err)
 			return
@@ -300,4 +331,26 @@ func (p *Redis) splice(client, backend net.Conn, br *bufio.Reader) {
 	go pipe(backend, br, "client->backend")
 	go pipe(client, backend, "backend->client")
 	<-done
+}
+
+// passOn hands a connection whose handshake is not an IAM user's to the
+// backend as it is: cmd first, then the rest through the splice.
+func (p *Redis) passOn(ctx context.Context, client net.Conn, br *bufio.Reader, cmd command) {
+	dialer := net.Dialer{Timeout: p.opts.DialTimeout}
+	backend, err := dialer.DialContext(ctx, "tcp", p.opts.Backend)
+	if err != nil {
+		p.log.Error("localiam: dialing redis backend", "backend", p.opts.Backend, "error", err)
+		p.reject(client, br, "-ERR localiam: backend unavailable\r\n")
+		return
+	}
+	defer func() {
+		if err := backend.Close(); err != nil {
+			p.log.Debug("localiam: closing backend", "error", err)
+		}
+	}()
+	if _, err := backend.Write(encodeCommand(cmd.args...)); err != nil {
+		p.log.Error("localiam: passing on the handshake", "error", err)
+		return
+	}
+	p.splice(client, backend, br)
 }

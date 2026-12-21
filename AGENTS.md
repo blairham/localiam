@@ -143,6 +143,10 @@ MySQL cannot replay the client's login: the client's handshake response answers 
 - The auth switch to `mysql_clear_password` is **only ever sent over TLS**. A client that did not ask for TLS gets 1045 before it is asked for its token. `TestMySQLNeverAsksForTheTokenInTheClear` pins that on the wire.
 - A database named at login is selected only after it (`COM_INIT_DB`), so an unverified client learns nothing about which exist, and a wrong one gets the backend's own error.
 
+## 🚨 The Redis proxy can front a mixed user group
+
+With `-redis-iam-users`, only those users' handshakes are verified as IAM tokens; any other (the default user's AUTH token, a password user) is passed to the backend as it is, so the backend's own auth decides, as in an ElastiCache user group mixing the two. A verified IAM user is logged in to the backend **as that user** with `-redis-backend-password`, a password only the proxy holds, so the backend's ACL for it applies. 🚨 That password must never reach a client, and an IAM user's handshake is never passed on: naming an IAM user with that password still has to verify as a token (`TestMixedUsersBehindTheProxy`).
+
 ## 🚨 The Postgres proxy tells a token from a password by its shape
 
 RDS asks a member of `rds_iam` for cleartext (the token) and everyone else for SCRAM, so a token sent for anyone else would be tried as a password. The proxy instead asks **every TLS client** for cleartext (`pgLogin.overTLS`), so a token is recognized whoever it names (`isRDSToken`), and logs in to the backend's Unix socket **as the startup's user**, replaying its startup packet:

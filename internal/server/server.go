@@ -260,7 +260,7 @@ var ErrUnknownMechanism = errors.New("unknown mechanism")
 // cannot be skipped by choosing where the proxy runs.
 func (s *Server) VerifyElastiCache(_ context.Context, token, group, user string) (verify.Result, error) {
 	res, err := verify.ElastiCache(token, group, user, s.opts.Region, s.opts.Store, s.now())
-	return s.decide("redis", res, err, func(spec *policy.Spec) bool { return spec.MayConnectRedis() })
+	return s.decide("redis", res, err, func(spec *policy.Spec) bool { return spec.MayConnectRedisAs(user) })
 }
 
 // VerifyRDS verifies a Postgres password token and applies the service's
