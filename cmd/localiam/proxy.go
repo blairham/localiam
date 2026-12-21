@@ -86,8 +86,11 @@ func runProxy(args []string) error {
 		kafkaKey  = fs.String("kafka-tls-key", "", "PEM private key for -kafka-tls-cert")
 		// The hostname CLIENTS dial, which is what their MSK token is signed
 		// against. Empty falls back to the AWS endpoint for the region.
-		kafkaHost = fs.String("kafka-host", envOr("LOCALIAM_KAFKA_HOST", ""),
-			"broker hostname clients use and sign against (env: LOCALIAM_KAFKA_HOST)")
+		kafkaHost = fs.String(
+			"kafka-host",
+			envOr("LOCALIAM_KAFKA_HOST", ""),
+			"broker hostname clients use and sign against, or a comma-separated list of every broker this proxy serves, checked against the name each client dialed (env: LOCALIAM_KAFKA_HOST)",
+		)
 
 		redisListen  = fs.String("redis-listen", "", "serve the Redis proxy here, e.g. :6379")
 		redisBackend = fs.String("redis-backend", envOr("LOCALIAM_REDIS_BACKEND", "127.0.0.1:6380"),
@@ -220,6 +223,16 @@ type kafkaGate interface {
 func newKafkaProxy(
 	v kafkaGate, listen, backend, host, certFile, keyFile string,
 ) (*proxy.Kafka, error) {
+	// A list names every broker one proxy spec serves; the first is the
+	// default, and the certificate's name when the proxy makes its own.
+	hosts := splitList(host)
+	first := ""
+	if len(hosts) > 0 {
+		first = hosts[0]
+	}
+	if len(hosts) < 2 {
+		hosts = nil
+	}
 	var tlsCfg *tls.Config
 	if certFile != "" {
 		cert, err := tls.LoadX509KeyPair(certFile, keyFile)
@@ -229,7 +242,7 @@ func newKafkaProxy(
 		tlsCfg = &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{cert}}
 	}
 	return proxy.NewKafka(proxy.KafkaOptions{
-		Verify: v, Authorize: v, Listen: listen, Backend: backend, TLS: tlsCfg, Host: host,
+		Verify: v, Authorize: v, Listen: listen, Backend: backend, TLS: tlsCfg, Host: first, Hosts: hosts,
 	})
 }
 

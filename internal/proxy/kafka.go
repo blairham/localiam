@@ -12,6 +12,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"slices"
 	"strings"
 	"time"
 )
@@ -66,7 +67,13 @@ type KafkaOptions struct {
 	// Host is the broker hostname CLIENTS use, which is both the certificate's
 	// subject and the host their MSK token is signed against. Empty means the
 	// AWS MSK endpoint for the region.
-	Host        string
+	Host string
+	// Hosts, when set, are every broker hostname the proxy answers for, as
+	// one proxy spec serves each broker of a cluster: a connection's token
+	// must be signed for the name it dialed (its TLS SNI) when that is one of
+	// them, as a client signs each connection for the broker it reaches, and
+	// for Host otherwise.
+	Hosts       []string
 	DialTimeout time.Duration
 	// Authorize, when set, enforces per-operation policy after authentication:
 	// every Produce, Fetch and FindCoordinator is checked, and a denied one is
@@ -368,7 +375,7 @@ func (p *Kafka) answerAuthenticate(
 	}
 
 	mechanism, token := classifySASLPayload(payload)
-	id, verr := p.opts.Verify.VerifyMSK(ctx, mechanism, token, p.opts.Host)
+	id, verr := p.opts.Verify.VerifyMSK(ctx, mechanism, token, p.signedHost(client))
 	if verr != nil {
 		p.log.Info("localiam: kafka auth rejected",
 			"mechanism", mechanism, "remote", client.RemoteAddr().String(), "reason", verr.Error())
@@ -532,4 +539,15 @@ func uvarint(b []byte) (uint64, int) {
 		s += 7
 	}
 	return 0, 0
+}
+
+// signedHost is the host client's token must be signed for: the name it
+// dialed, when that is one of Hosts, else Host.
+func (p *Kafka) signedHost(client net.Conn) string {
+	if tc, ok := client.(*tls.Conn); ok && len(p.opts.Hosts) > 0 {
+		if sni := tc.ConnectionState().ServerName; slices.Contains(p.opts.Hosts, sni) {
+			return sni
+		}
+	}
+	return p.opts.Host
 }
