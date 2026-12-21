@@ -9,6 +9,13 @@ The project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 The sections for v0.0.4 and earlier were reconstructed from those releases'
 notes when this file was started.
 
+## [0.4.0](https://github.com/blairham/localiam/compare/v0.3.0...v0.4.0) (2026-12-21)
+
+
+### Added
+
+* **proxy:** the Redis proxy serves TLS and fronts a mixed ElastiCache user group ([#85](https://github.com/blairham/localiam/issues/85)) ([70c9f5f](https://github.com/blairham/localiam/commit/70c9f5f2e12823724e21f845b1aa9c77207a6a3c))
+
 ## [0.3.0](https://github.com/blairham/localiam/compare/v0.2.0...v0.3.0) (2026-12-18)
 
 
