@@ -129,5 +129,8 @@ Two things to know:
   DeleteTopics v3, DeleteRecords v1, CreatePartitions v1, DescribeConfigs v3,
   AlterConfigs v1, IncrementalAlterConfigs v0 — the last before Kafka's
   "flexible" encoding), via the ApiVersions reply. A request above its cap
-  closes the connection. Every current client and
+  closes the connection. Holding Produce below v12 also holds the
+  `transaction.version` feature at 1 in the same reply: at 2 a client skips
+  `AddPartitionsToTxn`, which only Produce v12 makes unnecessary, and its
+  transactional produces would fail with `INVALID_TXN_STATE`. Every current client and
   broker supports them.
