@@ -125,8 +125,8 @@ func parseServerFlags(args []string) (serverFlags, error) {
 		"the issuer a session token must name (required with -session-key-file)")
 
 	fs.StringVar(&f.trust, "trust-file", "",
-		"YAML file naming, per role ARN, the principals that may sts:AssumeRole it (see sts.Trust); "+
-			"without it no role may be assumed")
+		"YAML file naming, per role ARN, the principals that may sts:AssumeRole it and the OIDC subjects "+
+			"that may sts:AssumeRoleWithWebIdentity it (see sts.Trust); without it no role may be assumed")
 
 	fs.DurationVar(&f.reload, "reload-interval", 0,
 		"re-read -principals, -specs, -session-key-file and -trust-file this often and take up a change "+
@@ -134,7 +134,8 @@ func parseServerFlags(args []string) (serverFlags, error) {
 			"GET /v1/config answers the SHA-256 of each file held (0 reads them once, at start)")
 
 	fs.StringVar(&f.stsListen, "sts-listen", "",
-		"also serve the STS Query API (GetCallerIdentity, AssumeRole, GetSessionToken) over the principals "+
+		"also serve the STS Query API (GetCallerIdentity, GetAccessKeyInfo, AssumeRole, GetSessionToken, "+
+			"AssumeRoleWithWebIdentity) over the principals "+
 			"on this address, "+
 			"e.g. :8081 (empty disables it)")
 

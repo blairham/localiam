@@ -5,6 +5,8 @@ package sts
 
 import (
 	"bytes"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -25,8 +27,9 @@ const (
 // anyone, as a role whose trust policy names nobody, so with no trust file
 // AssumeRole is refused for every role.
 //
-// It is not an IAM policy document: no conditions, no Deny, no service or
-// federated principals. It answers the one question AssumeRole asks.
+// It is not an IAM policy document: no conditions, no Deny, no service
+// principals. It answers the one question AssumeRole asks, and, with
+// webIdentity: and providers:, the one AssumeRoleWithWebIdentity asks.
 //
 //	roles:
 //	  arn:aws:iam::111122223333:role/reader:
@@ -37,6 +40,41 @@ const (
 // A trailing * matches any rest; nothing else is a wildcard.
 type Trust struct {
 	Roles map[string][]string `yaml:"roles"`
+	// WebIdentity is, for each role ARN, who may assume it with
+	// AssumeRoleWithWebIdentity; see WebIdentity.
+	WebIdentity map[string][]WebIdentity `yaml:"webIdentity,omitempty"`
+	// Providers are the OIDC providers whose tokens it accepts.
+	Providers []providerSpec `yaml:"providers,omitempty"`
+	providers map[string]*Provider
+}
+
+// WebIdentity stands in for a trust policy statement with a federated
+// principal: a token from Issuer whose sub matches Subject (a trailing * matches
+// any rest), as IRSA's StringEquals or StringLike on "<issuer>:sub" does. The
+// session is of Service, the localiam service whose spec authorizes it and
+// which must be held for it to resolve, as AssumeRole's is its caller's.
+//
+//	webIdentity:
+//	  arn:aws:iam::111122223333:role/web:
+//	    - issuer: https://kubernetes.default.svc.cluster.local
+//	      subject: system:serviceaccount:shop:web
+//	      service: web
+//	providers:
+//	  - issuer: https://kubernetes.default.svc.cluster.local
+//	    audience: sts.amazonaws.com   # the default
+//	    jwks: {"keys": [...]}         # kubectl get --raw /openid/v1/jwks
+type WebIdentity struct {
+	Issuer  string `yaml:"issuer"`
+	Subject string `yaml:"subject"`
+	Service string `yaml:"service"`
+}
+
+// providerSpec is a providers: entry as written: its jwks is the JWKS
+// document, JSON being YAML.
+type providerSpec struct {
+	Issuer   string    `yaml:"issuer"`
+	Audience string    `yaml:"audience,omitempty"`
+	JWKS     yaml.Node `yaml:"jwks"`
 }
 
 // ParseTrust reads a trust file. Unknown keys are an error, so a misspelled
@@ -57,6 +95,9 @@ func ParseTrust(raw []byte) (*Trust, error) {
 				return nil, fmt.Errorf("trust: role %s: principal %q (only a trailing * is a wildcard)", role, p)
 			}
 		}
+	}
+	if err := t.parseWebIdentity(); err != nil {
+		return nil, err
 	}
 	return &t, nil
 }
@@ -106,4 +147,80 @@ func isRoleARN(s string) bool {
 	parts := strings.SplitN(s, ":", 6)
 	return len(parts) == 6 && parts[0] == partARN && parts[1] != "" && parts[2] == serviceIAM && parts[3] == "" &&
 		parts[4] != "" && strings.HasPrefix(parts[5], "role/") && len(parts[5]) > len("role/")
+}
+
+// parseWebIdentity checks the webIdentity: and providers: sections and reads
+// each provider's keys.
+func (t *Trust) parseWebIdentity() error {
+	if err := t.parseProviders(); err != nil {
+		return err
+	}
+	for role, ws := range t.WebIdentity {
+		if !isRoleARN(role) {
+			return fmt.Errorf("trust: %q is not a role ARN", role)
+		}
+		for _, w := range ws {
+			switch {
+			case t.providers[w.Issuer] == nil:
+				return fmt.Errorf("trust: role %s: issuer %q is not a listed provider", role, w.Issuer)
+			case w.Subject == "" || strings.Contains(strings.TrimSuffix(w.Subject, "*"), "*"):
+				return fmt.Errorf("trust: role %s: subject %q (only a trailing * is a wildcard)", role, w.Subject)
+			case w.Service == "":
+				return fmt.Errorf("trust: role %s: subject %s names no service", role, w.Subject)
+			}
+		}
+	}
+	return nil
+}
+
+// parseProviders reads each provider's keys.
+func (t *Trust) parseProviders() error {
+	t.providers = map[string]*Provider{}
+	for _, s := range t.Providers {
+		if s.Issuer == "" {
+			return errors.New("trust: a provider names no issuer")
+		}
+		if t.providers[s.Issuer] != nil {
+			return fmt.Errorf("trust: provider %s is listed twice", s.Issuer)
+		}
+		var doc any
+		if err := s.JWKS.Decode(&doc); err != nil || doc == nil {
+			return fmt.Errorf("trust: provider %s: jwks is not a JWKS document", s.Issuer)
+		}
+		raw, err := json.Marshal(doc)
+		if err != nil {
+			return fmt.Errorf("trust: provider %s: %w", s.Issuer, err)
+		}
+		keys, err := parseJWKS(raw)
+		if err != nil {
+			return fmt.Errorf("trust: provider %s: %w", s.Issuer, err)
+		}
+		t.providers[s.Issuer] = &Provider{Issuer: s.Issuer, Audience: s.Audience, JWKS: raw, keys: keys}
+	}
+	return nil
+}
+
+// AllowsWebIdentity is the entry that lets a token from issuer with subject
+// sub assume role, if one does.
+func (t *Trust) AllowsWebIdentity(issuer, sub, role string) (WebIdentity, bool) {
+	if t == nil {
+		return WebIdentity{}, false
+	}
+	for _, w := range t.WebIdentity[role] {
+		if w.Issuer != issuer {
+			continue
+		}
+		if prefix, ok := strings.CutSuffix(w.Subject, "*"); ok && strings.HasPrefix(sub, prefix) || w.Subject == sub {
+			return w, true
+		}
+	}
+	return WebIdentity{}, false
+}
+
+// oidcProviders are the providers by issuer; none for a nil trust.
+func (t *Trust) oidcProviders() map[string]*Provider {
+	if t == nil {
+		return nil
+	}
+	return t.providers
 }

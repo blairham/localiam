@@ -224,9 +224,10 @@ answered here instead of reaching AWS with keys AWS never issued. Point a client
 at it with `AWS_ENDPOINT_URL_STS=http://<addr>` (every current SDK and the AWS
 CLI read it). It serves plain HTTP, as an in-cluster endpoint.
 
-`GetCallerIdentity`, `AssumeRole` and `GetSessionToken` are answered; every
-other action is `InvalidAction`. Each is answered signed either way a client
-signs it: in the `Authorization` header, or **presigned** in the query string.
+`GetCallerIdentity`, `GetAccessKeyInfo`, `AssumeRole`, `GetSessionToken` and
+`AssumeRoleWithWebIdentity` are answered; every other action is `InvalidAction`.
+`AssumeRoleWithWebIdentity` is unsigned, as in AWS (its token is the
+credential); every other is answered signed either way a client signs it: in the `Authorization` header, or **presigned** in the query string.
 The presigned form is an EKS token: `aws eks get-token` and aws-iam-authenticator presign a
 `GET /?Action=GetCallerIdentity` with `x-k8s-aws-id` (the cluster's name)
 signed, and whatever verifies the token (a Kubernetes authentication webhook)
@@ -286,7 +287,8 @@ A principal is named by the ARN it was registered with, by the ARN
 ARN without its path. A trailing `*` matches any rest; nothing else is a
 wildcard. A role the file does not name cannot be assumed, and without the file
 none can (`AccessDenied`, in AWS's words). It is not an IAM policy document:
-no conditions, no `Deny`, no service or federated principals. With
+no conditions, no `Deny`, no service principals; federated ones are
+`webIdentity:`, below. With
 `-reload-interval` it is reloaded like the other files; one that does not
 parse keeps the trust held.
 
@@ -307,7 +309,46 @@ parse keeps the trust held.
   it by the caller's spec. A caller with no `service` is refused
   (`AccessDenied`), since its session would never resolve.
 
-`AssumeRoleWithWebIdentity` (IRSA) is not answered yet.
+### AssumeRoleWithWebIdentity
+
+IRSA's call: a pod with `AWS_ROLE_ARN` and `AWS_WEB_IDENTITY_TOKEN_FILE` trades
+its projected service account token for the role's session. It needs
+`-session-key-file`, like the other issuing actions, and `-trust-file` names
+the OIDC providers whose tokens it accepts and who each may assume:
+
+```yaml
+webIdentity:
+  arn:aws:iam::111122223333:role/web:
+    - issuer: https://kubernetes.default.svc.cluster.local
+      subject: system:serviceaccount:shop:web       # a trailing * matches any rest
+      service: web                                  # the service the session is of
+providers:
+  - issuer: https://kubernetes.default.svc.cluster.local
+    audience: sts.amazonaws.com                     # the default
+    jwks: {"keys": [...]}                           # kubectl get --raw /openid/v1/jwks
+```
+
+The token must be an RS256 or ES256 JWT from a listed issuer, signed by one of
+its `jwks` keys (the one its `kid` names, when it names one), unexpired, past
+its `nbf`, and carrying the provider's audience. The keys are given, never
+fetched: a cluster's issuer is its API server, whose JWKS takes a credential
+to read, and a stand-in that fetched keys would trust whatever answered.
+Refusals carry AWS's codes: `ExpiredTokenException` for an expired token,
+`InvalidIdentityToken` for any other bad token, an unknown issuer or another
+audience, and `AccessDenied` for a token no entry of the role trusts.
+
+The session is of the entry's `service`, as `AssumeRole`'s is of its caller's:
+that service's spec authorizes it on the data planes, and it resolves only
+while a principal of that service is held. The answer carries
+`SubjectFromWebIdentityToken`, `Provider` (the issuer) and `Audience`.
+
+### GetAccessKeyInfo
+
+AWS decodes the account from any key id it issued. localiam's key ids are
+whatever its principals name, so it answers from what it holds: the caller's
+own key (a session's included) and every key in the store. A session key in
+someone else's hands is held nowhere (its token is the credential), so it is
+`InvalidParameterValue`, as is any other key localiam does not hold.
 
 ## Environment variables, all in one place
 
