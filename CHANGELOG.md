@@ -9,6 +9,19 @@ The project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 The sections for v0.0.4 and earlier were reconstructed from those releases'
 notes when this file was started.
 
+## [0.8.0](https://github.com/blairham/localiam/compare/v0.7.0...v0.8.0) (2026-12-22)
+
+
+### Added
+
+* **kafka:** authorize the admin APIs like MSK ([#100](https://github.com/blairham/localiam/issues/100)) ([8dd5cbe](https://github.com/blairham/localiam/commit/8dd5cbeb4174f29c08a332b73e6b0bef9ff35e5f))
+* **sts:** answer AssumeRoleWithWebIdentity and GetAccessKeyInfo ([#96](https://github.com/blairham/localiam/issues/96)) ([c22fad4](https://github.com/blairham/localiam/commit/c22fad4a67a96d6b2209e5e3e606c3e9da3bbac2))
+
+
+### Fixed
+
+* **kafka:** hold transaction.version at 1 with Produce under authorization ([#101](https://github.com/blairham/localiam/issues/101)) ([fefb6f8](https://github.com/blairham/localiam/commit/fefb6f889ec0a2730db985d2a0a12e4edbbf484f))
+
 ## [0.7.0](https://github.com/blairham/localiam/compare/v0.6.0...v0.7.0) (2026-12-21)
 
 
