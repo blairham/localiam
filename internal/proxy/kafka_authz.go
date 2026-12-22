@@ -28,7 +28,8 @@ import (
 //
 // A denied request is answered by the proxy with the Kafka authorization error
 // (TOPIC_ / GROUP_ / TRANSACTIONAL_ID_AUTHORIZATION_FAILED), so the client
-// names the missing grant. Everything else goes to the broker untouched.
+// names the missing grant. The admin APIs are decided in kafka_admin.go, and
+// the rest of the data plane goes to the broker untouched.
 
 // Kafka API keys enforced after authentication.
 const (
@@ -85,6 +86,9 @@ func (p *Kafka) versionLimits() map[int16]int16 {
 		limits[apiKeyProduce] = produceMaxVersion
 		limits[apiKeyFetch] = fetchMaxVersion
 		limits[apiKeyFindCoordinator] = findCoordinatorMaxVersion
+		for k, v := range adminMaxVersion {
+			limits[k] = v
+		}
 	}
 	return limits
 }
@@ -221,7 +225,7 @@ func (g *gate) request(ctx context.Context, frame []byte, backend net.Conn) (rep
 	case apiKeyFindCoordinator:
 		d, err = g.decideFindCoordinator(ctx, frame, apiVersion)
 	default:
-		d = decision{forward: true, expect: true}
+		d, err = g.decideAdmin(ctx, frame, apiKey, apiVersion)
 	}
 	if err != nil {
 		return reply{}, false, err

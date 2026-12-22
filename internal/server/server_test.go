@@ -45,9 +45,11 @@ func apiSpec() map[string]*policy.Spec {
 				Permissions: &policy.Permissions{
 					ElastiCache: true,
 					MSK: &policy.MSK{
-						Cluster: true,
-						Topics:  []string{"requests"},
-						Groups:  []string{"api-*"},
+						Cluster:          true,
+						Topics:           []string{"requests"},
+						Groups:           []string{"api-*"},
+						AdminTopics:      []string{"scratch-*"},
+						ConfigReadTopics: []string{"requests"},
 					},
 				},
 			},
@@ -196,6 +198,17 @@ func TestAuthorizeAnswersPerResource(t *testing.T) {
 		{action: "Group", resource: "someone-elses-group", want: false},
 		// cluster: true must not imply a transactional id grant.
 		{action: "TransactionalId", resource: "api-txn-1", want: false},
+		// Admin on a topic is adminTopics only; topics is a data-plane grant.
+		{action: "CreateTopic", resource: "scratch-1", want: true},
+		{action: "CreateTopic", resource: "requests", want: false},
+		{action: "DeleteTopic", resource: "scratch-1", want: true},
+		{action: "AlterTopic", resource: "not-granted", want: false},
+		{action: "DescribeTopicDynamicConfiguration", resource: "requests", want: true},
+		{action: "DescribeTopicDynamicConfiguration", resource: "scratch-1", want: true},
+		{action: "DescribeTopicDynamicConfiguration", resource: "not-granted", want: false},
+		// No spec field grants the cluster.
+		{action: "AlterCluster", resource: "cluster", want: false},
+		{action: "DescribeClusterDynamicConfiguration", resource: "cluster", want: false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.action+"/"+tc.resource, func(t *testing.T) {

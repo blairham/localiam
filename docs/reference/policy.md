@@ -27,7 +27,7 @@ podIdentity:
       topics: [events]         # read + write
       readTopics: [requests]
       writeTopics: [events-processed]
-      adminTopics: [scratch-*] # counts as write
+      adminTopics: [scratch-*] # write, and create, delete and alter the topic
       groups: [worker-*]       # consumer groups
       transactionalIds: [worker-txn-*]
 ```
@@ -44,8 +44,8 @@ podIdentity:
 | `…msk.topics` | list | Read **and** write. |
 | `…msk.readTopics` | list | Read (`DescribeTopic` + `ReadData`). |
 | `…msk.writeTopics` | list | Write (`DescribeTopic` + `WriteData`). |
-| `…msk.adminTopics` | list | Treated as write. |
-| `…msk.configReadTopics` | list | Accepted, **not enforced**. |
+| `…msk.adminTopics` | list | Write, and admin on the topic: create, delete, add partitions, delete records, alter and describe its config. `topics` and `writeTopics` do not grant admin. |
+| `…msk.configReadTopics` | list | Describe the topic's config (`DescribeConfigs`). |
 | `…msk.groups` | list | Consumer groups (`DescribeGroup` / `AlterGroup`). |
 | `…msk.transactionalIds` | list | Transactional ids — a transactional producer needs these explicitly; `cluster` does not cover `InitTransactions`. |
 
@@ -94,12 +94,28 @@ or transactional id, through [`POST /v1/authorize`](http-api.md#post-v1authorize
 | Fetch | `ReadData` on every topic (`topics`, `readTopics`) | `TOPIC_AUTHORIZATION_FAILED` (29) |
 | FindCoordinator, group | `Group` (`groups`) | `GROUP_AUTHORIZATION_FAILED` (30) |
 | FindCoordinator, transaction | `TransactionalId` (`transactionalIds`) | `TRANSACTIONAL_ID_AUTHORIZATION_FAILED` (53) |
+| CreateTopics | `CreateTopic` on every topic (`adminTopics`) | `TOPIC_AUTHORIZATION_FAILED` (29) |
+| DeleteTopics, DeleteRecords | `DeleteTopic` on every topic (`adminTopics`) | `TOPIC_AUTHORIZATION_FAILED` (29) |
+| CreatePartitions | `AlterTopic` on every topic (`adminTopics`) | `TOPIC_AUTHORIZATION_FAILED` (29) |
+| AlterConfigs, IncrementalAlterConfigs | a topic: `AlterTopic` (`adminTopics`); a broker: `AlterCluster` | 29 for a topic, `CLUSTER_AUTHORIZATION_FAILED` (31) for a broker |
+| DescribeConfigs | a topic: `DescribeTopicDynamicConfiguration` (`configReadTopics`, `adminTopics`); a broker: `DescribeClusterDynamicConfiguration` | 29 / 31, as above |
+| any other API outside the data plane (ACLs, quotas, reassignments, ...) | `AlterCluster` | the connection is closed |
 
 Every group and transaction operation starts with FindCoordinator, so that one
 check covers joins, offset commits and transactional producers. A denial is
 answered by the proxy itself, in order with the broker's other responses, so
 the client reports the missing grant by name; the server log names the
 service, action and resource.
+
+The data plane passes unchecked: produce and fetch (checked above), Metadata,
+ListOffsets, the group protocol after FindCoordinator, the transaction
+protocol, DescribeCluster and client telemetry. The cluster-level grants have
+no spec field, so only a service on the shared role (no `permissions`) may
+alter a broker or call the cluster APIs; with a `permissions` block they are
+refused, as on MSK a role must name them. An API the proxy does not decode has
+no response it could deny with, so it closes the connection: a client reports
+it as a broken connection rather than error 31, louder than MSK and never
+quieter.
 
 Two things to know:
 
@@ -108,7 +124,10 @@ Two things to know:
   because splitting a request between broker and proxy would mean re-encoding
   both. A service only meets this when it already touches a topic its spec
   does not grant.
-- **Clients are held to classic protocol versions** for these three requests
-  (Produce v8, Fetch v11, FindCoordinator v2 — the last before Kafka's
-  "flexible" encoding), via the ApiVersions reply. Every current client and
+- **Clients are held to classic protocol versions** for the requests the proxy
+  decodes (Produce v8, Fetch v11, FindCoordinator v2, CreateTopics v4,
+  DeleteTopics v3, DeleteRecords v1, CreatePartitions v1, DescribeConfigs v3,
+  AlterConfigs v1, IncrementalAlterConfigs v0 — the last before Kafka's
+  "flexible" encoding), via the ApiVersions reply. A request above its cap
+  closes the connection. Every current client and
   broker supports them.

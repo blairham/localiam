@@ -307,3 +307,34 @@ func mskIAMPayloadFor(t *testing.T, host string) []byte {
 	}
 	return payload
 }
+
+// A client that sends an admin API above the version the proxy held it to
+// (ignoring ApiVersions) is disconnected, not decoded as the classic format.
+func TestAnAdminRequestAboveTheCapClosesTheConnection(t *testing.T) {
+	t.Parallel()
+	conn := kdial(t, authzHarness(t, newPolicy()))
+	kwrite(t, conn, kafkaRequest(17, 1, 1, appendKString(nil, "AWS_MSK_IAM")))
+	_ = kread(t, conn)
+	payload := mskIAMPayloadFor(t, mskBroker+":9098")
+	auth := binary.BigEndian.AppendUint32(nil, uint32(len(payload)))
+	kwrite(t, conn, kafkaRequest(36, 1, 2, append(auth, payload...)))
+	if resp := kread(t, conn); binary.BigEndian.Uint16(resp[4:6]) != 0 {
+		t.Fatalf("authentication failed: error code %d", binary.BigEndian.Uint16(resp[4:6]))
+	}
+	// DeleteTopics v3, the cap, naming "denied": answered by the proxy.
+	body := binary.BigEndian.AppendUint32(nil, 1)
+	body = appendKString(body, "denied")
+	body = binary.BigEndian.AppendUint32(body, 1000)
+	kwrite(t, conn, kafkaRequest(20, 3, 3, body))
+	if resp := kread(t, conn); binary.BigEndian.Uint32(resp[0:4]) != 3 {
+		t.Fatalf("v3: correlation %d", binary.BigEndian.Uint32(resp[0:4]))
+	}
+	// The same at v4, which is flexible.
+	kwrite(t, conn, kafkaRequest(20, 4, 4, body))
+	if err := conn.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Read(make([]byte, 1)); err == nil {
+		t.Fatal("a v4 DeleteTopics was answered")
+	}
+}
