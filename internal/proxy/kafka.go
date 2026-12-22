@@ -349,6 +349,9 @@ func clampAPIVersions(resp []byte, flexible bool, limits map[int16]int16, log *s
 			off += used
 		}
 	}
+	if limit, ok := limits[apiKeyProduce]; ok && limit < produceImplicitTxnVersion && flexible {
+		clampTransactionVersion(resp, off+4, log) // past throttle_time_ms
+	}
 }
 
 // answerHandshake replies with the mechanisms the proxy accepts.
@@ -560,4 +563,106 @@ func (p *Kafka) signedHost(client net.Conn) string {
 		}
 	}
 	return p.opts.Host
+}
+
+// produceImplicitTxnVersion is the first Produce version that adds its
+// partitions to the producer's transaction itself (KIP-890 part 2).
+const produceImplicitTxnVersion = 12
+
+// clampTransactionVersion lowers the transaction.version feature, supported
+// and finalized, to 1 in a flexible ApiVersions response whose tagged fields
+// start at off, in place.
+//
+// A client takes transaction.version 2 to mean KIP-890 part 2: it skips
+// AddPartitionsToTxn because a Produce at v12 or newer adds its partitions
+// itself. With Produce held to v8, the broker gets a v8 Produce for partitions
+// never added and answers INVALID_TXN_STATE (localiam#98). franz-go documents
+// the same trap for a user's MaxVersions cap; the proxy's cap is that cap, set
+// for the client. Version 1 is the protocol a v8 Produce belongs to.
+func clampTransactionVersion(resp []byte, off int, log *slog.Logger) {
+	n, used := uvarint(safeTail(resp, off))
+	if used == 0 {
+		return
+	}
+	off += used
+	for range n {
+		tag, u1 := uvarint(safeTail(resp, off))
+		size, u2 := uvarint(safeTail(resp, off+u1))
+		if u1 == 0 || u2 == 0 {
+			return
+		}
+		start := off + u1 + u2
+		end := start + int(size)
+		if end > len(resp) || end < start {
+			return
+		}
+		switch tag {
+		case 0: // SupportedFeatures: name, min_version, max_version
+			clampFeature(resp[start:end], "transaction.version", 2, log)
+		case 2: // FinalizedFeatures: name, max_version_level, min_version_level
+			clampFeature(resp[start:end], "transaction.version", 0, log)
+		}
+		off = end
+	}
+}
+
+// clampFeature lowers the named feature's max (the int16 at maxAt bytes past
+// its name) to 1 in a compact array of features, each a compact string name,
+// two int16s and tagged fields.
+func clampFeature(b []byte, name string, maxAt int, log *slog.Logger) {
+	n, used := uvarint(b)
+	if used == 0 || n == 0 {
+		return
+	}
+	off := used
+	for range n - 1 {
+		l, u := uvarint(safeTail(b, off))
+		if u == 0 || l == 0 {
+			return
+		}
+		nameEnd := off + u + int(l) - 1
+		if nameEnd+4 > len(b) || nameEnd < off {
+			return
+		}
+		at := nameEnd + maxAt
+		if string(b[off+u:nameEnd]) == name {
+			if cur := int16(binary.BigEndian.Uint16(b[at : at+2])); cur > 1 {
+				binary.BigEndian.PutUint16(b[at:at+2], 1)
+				log.Debug("localiam: clamped kafka feature", "feature", name, "from", cur, "to", 1)
+			}
+		}
+		off = nameEnd + 4
+		if !skipTaggedFields(b, &off) {
+			return
+		}
+	}
+}
+
+// skipTaggedFields moves *off past a tagged-fields section of b.
+func skipTaggedFields(b []byte, off *int) bool {
+	n, used := uvarint(safeTail(b, *off))
+	if used == 0 {
+		return false
+	}
+	*off += used
+	for range n {
+		_, u1 := uvarint(safeTail(b, *off))
+		size, u2 := uvarint(safeTail(b, *off+u1))
+		if u1 == 0 || u2 == 0 {
+			return false
+		}
+		*off += u1 + u2 + int(size)
+		if *off > len(b) {
+			return false
+		}
+	}
+	return true
+}
+
+// safeTail is b from off, or nothing when off is past its end.
+func safeTail(b []byte, off int) []byte {
+	if off < 0 || off > len(b) {
+		return nil
+	}
+	return b[off:]
 }
