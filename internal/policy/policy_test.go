@@ -233,3 +233,24 @@ func TestAdminNeedsItsOwnGrant(t *testing.T) {
 		}
 	}
 }
+
+// Every topic grant includes describing the topic, as every MSK topic action
+// depends on DescribeTopic (localiam#99).
+func TestEveryTopicGrantDescribes(t *testing.T) {
+	t.Parallel()
+	s := &policy.Spec{PodIdentity: &policy.PodIdentity{Permissions: &policy.Permissions{MSK: &policy.MSK{
+		Topics: []string{"t"}, ReadTopics: []string{"r"}, WriteTopics: []string{"w"},
+		AdminTopics: []string{"a"}, ConfigReadTopics: []string{"c"}, Groups: []string{"g"},
+	}}}}
+	for _, topic := range []string{"t", "r", "w", "a", "c"} {
+		if !s.MayDescribeTopic(topic) {
+			t.Errorf("%s: not described", topic)
+		}
+	}
+	if s.MayDescribeTopic("g") || s.MayDescribeTopic("other") {
+		t.Error("a topic with no grant is described")
+	}
+	if !load(t, "shared-role").MayDescribeTopic("anything") {
+		t.Error("the shared role does not describe")
+	}
+}

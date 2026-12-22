@@ -203,6 +203,14 @@ func (s *Spec) MayUseTransactionalID(id string) bool {
 	return s.topicAllowed(id, func(m *MSK) [][]string { return [][]string{m.TransactionalIDs} })
 }
 
+// MayDescribeTopic reports DescribeTopic on a topic: any grant on it, since
+// every topic action depends on describing it.
+func (s *Spec) MayDescribeTopic(topic string) bool {
+	return s.topicAllowed(topic, func(m *MSK) [][]string {
+		return [][]string{m.Topics, m.ReadTopics, m.WriteTopics, m.AdminTopics, m.ConfigReadTopics}
+	})
+}
+
 // MayAdminTopic reports CreateTopic, DeleteTopic and AlterTopic on a topic: the
 // adminTopics grant, which is what a spec names for a topic its service
 // creates or manages. topics and writeTopics are data-plane grants and do not

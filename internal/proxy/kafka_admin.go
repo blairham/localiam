@@ -58,14 +58,12 @@ var adminMaxVersion = map[int16]int16{
 }
 
 // dataPlaneAPIs pass unchecked: produce and consume, the group and transaction
-// protocols (whose FindCoordinator is checked), metadata and offsets, and client
-// telemetry. Not SASL: the proxy answers session_lifetime_ms 0, so a client
-// never re-authenticates, and a login after login would reach a backend that
-// does not speak IAM. Metadata is not filtered: a service sees topics it
-// may not read, which MSK would hide; that is a describe, not a write.
+// protocols (whose FindCoordinator is checked), offsets, and client telemetry.
+// Metadata is decided on its own (kafka_metadata.go). Not SASL: the proxy
+// answers session_lifetime_ms 0, so a client never re-authenticates, and a
+// login after login would reach a backend that does not speak IAM.
 var dataPlaneAPIs = map[int16]bool{
 	2:  true, // ListOffsets
-	3:  true, // Metadata
 	8:  true, // OffsetCommit
 	9:  true, // OffsetFetch
 	11: true, // JoinGroup

@@ -198,6 +198,10 @@ func TestAuthorizeAnswersPerResource(t *testing.T) {
 		{action: "Group", resource: "someone-elses-group", want: false},
 		// cluster: true must not imply a transactional id grant.
 		{action: "TransactionalId", resource: "api-txn-1", want: false},
+		// Describing a topic comes with any grant on it.
+		{action: "DescribeTopic", resource: "requests", want: true},
+		{action: "DescribeTopic", resource: "scratch-1", want: true},
+		{action: "DescribeTopic", resource: "not-granted", want: false},
 		// Admin on a topic is adminTopics only; topics is a data-plane grant.
 		{action: "CreateTopic", resource: "scratch-1", want: true},
 		{action: "CreateTopic", resource: "requests", want: false},
