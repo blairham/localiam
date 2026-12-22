@@ -33,6 +33,9 @@ func TestTheSharedRoleGrantsEverything(t *testing.T) {
 	if !s.MayReadTopic("anything") || !s.MayWriteTopic("anything") || !s.MayUseGroup("anything") {
 		t.Error("the shared role should grant every topic and group")
 	}
+	if !s.MayAdminTopic("anything") || !s.MayDescribeTopicConfig("anything") || !s.MayAdminCluster() {
+		t.Error("the shared role should grant every admin action")
+	}
 }
 
 // TestDeclaringOnePermissionRevokesTheRest is the wholesale-role-swap
@@ -200,5 +203,33 @@ func TestElastiCacheUsersNarrowTheGrant(t *testing.T) {
 	s.PodIdentity.Permissions.ElastiCache = false
 	if s.MayConnectRedisAs("app") {
 		t.Error("elastiCacheUsers without elastiCache granted connect")
+	}
+}
+
+// Topic admin is adminTopics only: a data-plane grant does not create or
+// delete a topic, and no spec field reaches the cluster (localiam#91).
+func TestAdminNeedsItsOwnGrant(t *testing.T) {
+	t.Parallel()
+	s := &policy.Spec{PodIdentity: &policy.PodIdentity{Permissions: &policy.Permissions{MSK: &policy.MSK{
+		Cluster: true, Topics: []string{"events"}, WriteTopics: []string{"out"},
+		AdminTopics: []string{"scratch-*"}, ConfigReadTopics: []string{"config-*"},
+	}}}}
+	for _, tc := range []struct {
+		name string
+		got  bool
+		want bool
+	}{
+		{"admin scratch-1", s.MayAdminTopic("scratch-1"), true},
+		{"admin events (topics)", s.MayAdminTopic("events"), false},
+		{"admin out (writeTopics)", s.MayAdminTopic("out"), false},
+		{"admin config-1 (configReadTopics)", s.MayAdminTopic("config-1"), false},
+		{"describe config config-1", s.MayDescribeTopicConfig("config-1"), true},
+		{"describe config scratch-1 (adminTopics)", s.MayDescribeTopicConfig("scratch-1"), true},
+		{"describe config events", s.MayDescribeTopicConfig("events"), false},
+		{"cluster", s.MayAdminCluster(), false},
+	} {
+		if tc.got != tc.want {
+			t.Errorf("%s: %v, want %v", tc.name, tc.got, tc.want)
+		}
 	}
 }

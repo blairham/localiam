@@ -105,6 +105,9 @@ per group.
 | `Group` | `groups` |
 | `TransactionalId` | `transactionalIds` |
 | `Connect` | `cluster` (`resource` ignored) |
+| `CreateTopic`, `DeleteTopic`, `AlterTopic` | `adminTopics` |
+| `DescribeTopicDynamicConfiguration` | `configReadTopics`, `adminTopics` |
+| `AlterCluster`, `DescribeClusterDynamicConfiguration` | nothing: only a spec with no `permissions` (the shared role) is allowed; `resource` is `cluster` |
 
 Actions are the bare names above, not `kafka-cluster:ReadData`. Answers
 `{"allowed": true|false}`, with a `reason` when there is no spec for the service

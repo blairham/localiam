@@ -408,6 +408,12 @@ func (s *Server) Authorize(
 		return spec.MayUseGroup(resource), "", nil
 	case "TransactionalId":
 		return spec.MayUseTransactionalID(resource), "", nil
+	case "CreateTopic", "DeleteTopic", "AlterTopic":
+		return spec.MayAdminTopic(resource), "", nil
+	case "DescribeTopicDynamicConfiguration":
+		return spec.MayDescribeTopicConfig(resource), "", nil
+	case "AlterCluster", "DescribeClusterDynamicConfiguration":
+		return spec.MayAdminCluster(), "", nil
 	case "Connect":
 		return spec.MayConnectKafka(), "", nil
 	default:

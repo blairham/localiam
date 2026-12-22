@@ -203,6 +203,26 @@ func (s *Spec) MayUseTransactionalID(id string) bool {
 	return s.topicAllowed(id, func(m *MSK) [][]string { return [][]string{m.TransactionalIDs} })
 }
 
+// MayAdminTopic reports CreateTopic, DeleteTopic and AlterTopic on a topic: the
+// adminTopics grant, which is what a spec names for a topic its service
+// creates or manages. topics and writeTopics are data-plane grants and do not
+// reach it, as kafka-cluster:WriteData does not cover CreateTopic.
+func (s *Spec) MayAdminTopic(topic string) bool {
+	return s.topicAllowed(topic, func(m *MSK) [][]string { return [][]string{m.AdminTopics} })
+}
+
+// MayDescribeTopicConfig reports DescribeTopicDynamicConfiguration on a topic:
+// configReadTopics, or adminTopics, whose holder manages the topic anyway.
+func (s *Spec) MayDescribeTopicConfig(topic string) bool {
+	return s.topicAllowed(topic, func(m *MSK) [][]string { return [][]string{m.ConfigReadTopics, m.AdminTopics} })
+}
+
+// MayAdminCluster reports the cluster-level admin actions (AlterCluster,
+// DescribeClusterDynamicConfiguration, and every other one a broker checks on
+// the cluster resource). No spec field grants them, so only the shared role,
+// which grants everything, has them.
+func (s *Spec) MayAdminCluster() bool { return s.unrestricted() }
+
 func (s *Spec) topicAllowed(name string, pick func(*MSK) [][]string) bool {
 	if s.unrestricted() {
 		return true
