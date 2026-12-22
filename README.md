@@ -38,7 +38,7 @@ on a laptop — `TestAnExpiredTokenIsRejected` is that bug, executable.
 | MySQL | RDS `connect` token through `mysql_clear_password`, over TLS | `verify.RDS` |
 | Kafka (.NET) | SASL/**OAUTHBEARER**, base64url presigned URL | `verify.MSKOAuthBearer` |
 | Kafka (Go) | SASL/**AWS_MSK_IAM**, JSON envelope | `verify.MSKAWSMSKIAM` |
-| STS | `GetCallerIdentity`, header-signed or presigned (EKS tokens, with `x-k8s-aws-id`), over the same principals (`server -sts-listen`); `AssumeRole` and `GetSessionToken` with `-session-key-file`, by `-trust-file` | `verify.APICall`, `verify.PresignedCall` |
+| STS | `GetCallerIdentity`, header-signed or presigned (EKS tokens, with `x-k8s-aws-id`), over the same principals (`server -sts-listen`); `GetAccessKeyInfo`; `AssumeRole`, `GetSessionToken` and `AssumeRoleWithWebIdentity` (IRSA) with `-session-key-file`, by `-trust-file` | `verify.APICall`, `verify.PresignedCall` |
 
 > **Real clients use both Kafka mechanisms.** Go services (franz-go
 > `ManagedStreamingIAM`) speak `AWS_MSK_IAM`; .NET services (Confluent.Kafka,

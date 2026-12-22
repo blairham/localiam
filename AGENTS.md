@@ -58,7 +58,7 @@ internal/                  everything else; promoting out of internal is non-bre
   policy/                  reads podIdentity.permissions from a per-service spec YAML
   proxy/                   auth termination in front of a store (resp, redis, postgres, mysql, kafka)
   server/                  the central half: credential registration + verify/authorize API
-  sts/                     the STS stand-in (`server -sts-listen`): GetCallerIdentity over the same store; AssumeRole and GetSessionToken issue sessions signed with the session key, by a trust file
+  sts/                     the STS stand-in (`server -sts-listen`): GetCallerIdentity over the same store; GetAccessKeyInfo; AssumeRole, GetSessionToken and AssumeRoleWithWebIdentity (OIDC tokens checked against the trust file's JWKS) issue sessions signed with the session key, by a trust file
   client/                  verifier client for a REMOTE localiam server
   shell/                   the gated diagnostic shell (github.com/blairham/sh behind a deny-by-default policy)
 cmd/localiam/              one file per subcommand: agent, server, proxy, gencerts; main.go dispatches
@@ -176,6 +176,7 @@ Test-only, and deliberately so — the verifier itself has no non-stdlib imports
 - `github.com/aws/aws-sdk-go-v2/service/sts` — the real STS client, driving the STS stand-in end to end, request signing and XML parsing both (`internal/sts/sts_test.go`).
 - `github.com/twmb/franz-go` — `sasl/aws`, to mint `AWS_MSK_IAM` cross-check vectors.
 - `github.com/go-sql-driver/mysql` — the real MySQL client, driving the MySQL proxy through the auth switch to `mysql_clear_password` (`mysql_test.go`). `TestMySQLAgainstARealServer` runs it against a real `mysql:8.4` only when `LOCALIAM_MYSQL_E2E_SOCKET` is set, from a container running as mysqld's `mysql` user; its doc comment has the `docker run`s.
+- `github.com/go-jose/go-jose/v4` — mints the OIDC tokens and the JWKS `AssumeRoleWithWebIdentity` is tested with (`internal/sts/webidentity_test.go`), so the token verifier is checked against another implementation's signatures and key encoding.
 - `github.com/twmb/franz-go/pkg/kfake` — an in-process Kafka broker, so the Kafka proxy's per-topic authorization is tested end to end with a real client (`kafka_authz_test.go`).
 
 Non-test dependencies are `go.yaml.in/yaml/v3` (policy — the maintained successor to the archived `gopkg.in/yaml.v3`), `github.com/blairham/sh` (the gated shell) and stdlib. `verify` itself has **no** non-stdlib imports, by the independence rule.

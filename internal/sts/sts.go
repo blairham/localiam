@@ -20,8 +20,9 @@
 // that header to learn who holds it. A request with no Authorization header
 // is checked that way (verify.PresignedCall).
 //
-// GetCallerIdentity is answered over the credentials the store holds.
-// AssumeRole and GetSessionToken issue sessions in the format the store's
+// GetCallerIdentity and GetAccessKeyInfo are answered over the credentials the
+// store holds. AssumeRole, GetSessionToken and AssumeRoleWithWebIdentity (whose
+// OIDC token is checked in oidc.go, and which is unsigned) issue sessions in the format the store's
 // session key verifies (issue.go), decided by a Trust; without a session key
 // they, like every other action, are InvalidAction, which is what AWS says for
 // an action it does not have: a client fails loudly rather than getting
@@ -57,6 +58,8 @@ const (
 	actionGetCallerIdentity = "GetCallerIdentity"
 	actionAssumeRole        = "AssumeRole"
 	actionGetSessionToken   = "GetSessionToken"
+	actionWebIdentity       = "AssumeRoleWithWebIdentity"
+	actionAccessKeyInfo     = "GetAccessKeyInfo"
 )
 
 // codeBadSignature is AWS's code for every signature it will not accept,
@@ -90,6 +93,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, reqID, http.StatusBadRequest, "MalformedInput", "The request body could not be read.")
 		return
 	}
+	// AssumeRoleWithWebIdentity is unsigned: the SDKs send it with anonymous
+	// credentials, since the web identity token is the credential. It is
+	// answered before any signature is looked for, signed or not, as AWS does.
+	if params, perr := queryParams(r, body); perr == nil && params.Get("Action") == actionWebIdentity {
+		h.answerWebIdentity(w, reqID, params)
+		return
+	}
 	exp := verify.RequestExpectation{Service: "sts"}
 	res, err := verify.APICall(r, body, exp, h.Store, h.Now())
 	token := r.Header.Get("X-Amz-Security-Token")
@@ -115,7 +125,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	action := params.Get("Action")
-	if action != actionGetCallerIdentity && action != actionAssumeRole && action != actionGetSessionToken {
+	switch action {
+	case actionGetCallerIdentity, actionAssumeRole, actionGetSessionToken, actionAccessKeyInfo:
+	default:
 		writeError(w, reqID, http.StatusBadRequest, "InvalidAction",
 			fmt.Sprintf("Could not find operation %s for version %s", action, Version))
 		return
@@ -126,6 +138,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		status, code, msg := errorFor(err)
 		writeError(w, reqID, status, code, msg)
+		return
+	}
+	if action == actionAccessKeyInfo {
+		h.answerAccessKeyInfo(w, reqID, p, params)
 		return
 	}
 	if action != actionGetCallerIdentity {
