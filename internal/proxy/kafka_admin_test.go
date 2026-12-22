@@ -18,7 +18,7 @@ func adminPolicy() *policy {
 	p := newPolicy()
 	for _, g := range []string{
 		"CreateTopic/made-here", "DeleteTopic/allowed", "AlterTopic/allowed",
-		"DescribeTopicDynamicConfiguration/allowed",
+		"DescribeTopicDynamicConfiguration/allowed", "DescribeTopic/made-here", "DescribeTopic/not-granted",
 	} {
 		p.allow[g] = true
 	}

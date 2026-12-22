@@ -86,6 +86,7 @@ func (p *Kafka) versionLimits() map[int16]int16 {
 		limits[apiKeyProduce] = produceMaxVersion
 		limits[apiKeyFetch] = fetchMaxVersion
 		limits[apiKeyFindCoordinator] = findCoordinatorMaxVersion
+		limits[apiKeyMetadata] = metadataMaxVersion
 		for k, v := range adminMaxVersion {
 			limits[k] = v
 		}
@@ -99,6 +100,8 @@ type reply struct {
 	synthetic []byte // non-nil: send this instead of reading the broker
 	clamp     bool   // ApiVersions: patch the broker's reply on the way back
 	flexible  bool   // ...whose body is in the flexible encoding
+	// filter rewrites the broker's reply before it goes back (Metadata).
+	filter func([]byte) ([]byte, error)
 }
 
 // enforce runs the authenticated connection: requests are checked and either
@@ -191,6 +194,11 @@ func (p *Kafka) deliver(client, backend net.Conn, r reply) error {
 	if r.clamp {
 		clampAPIVersions(resp, r.flexible, p.versionLimits(), p.log)
 	}
+	if r.filter != nil {
+		if resp, err = r.filter(resp); err != nil {
+			return err
+		}
+	}
 	return writeFrame(client, resp)
 }
 
@@ -199,6 +207,8 @@ type gate struct {
 	p         *Kafka
 	decisions map[string]bool // action+resource → allowed, for this connection
 	id        Identity
+	// mu guards decisions: the reply writer asks too, filtering Metadata.
+	mu sync.Mutex
 }
 
 // request decides one request. It forwards an allowed request to the backend
@@ -224,6 +234,8 @@ func (g *gate) request(ctx context.Context, frame []byte, backend net.Conn) (rep
 		d, err = g.decideFetch(ctx, frame, apiVersion)
 	case apiKeyFindCoordinator:
 		d, err = g.decideFindCoordinator(ctx, frame, apiVersion)
+	case apiKeyMetadata:
+		d, err = g.decideMetadata(ctx, frame, apiVersion)
 	default:
 		d, err = g.decideAdmin(ctx, frame, apiKey, apiVersion)
 	}
@@ -320,7 +332,10 @@ func (g *gate) allTopics(ctx context.Context, action string, topics []topicParti
 // outage does not stick.
 func (g *gate) allowed(ctx context.Context, action, resource string) bool {
 	k := action + "\x00" + resource
-	if v, ok := g.decisions[k]; ok {
+	g.mu.Lock()
+	v, ok := g.decisions[k]
+	g.mu.Unlock()
+	if ok {
 		return v
 	}
 	ok, err := g.p.opts.Authorize.AuthorizeKafka(ctx, g.id.Service, action, resource)
@@ -329,7 +344,9 @@ func (g *gate) allowed(ctx context.Context, action, resource string) bool {
 			"service", g.id.Service, "action", action, "resource", resource, "error", err)
 		return false
 	}
+	g.mu.Lock()
 	g.decisions[k] = ok
+	g.mu.Unlock()
 	if !ok {
 		g.p.log.Info("localiam: kafka operation denied",
 			"service", g.id.Service, "action", action, "resource", resource)

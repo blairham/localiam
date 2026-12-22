@@ -408,6 +408,8 @@ func (s *Server) Authorize(
 		return spec.MayUseGroup(resource), "", nil
 	case "TransactionalId":
 		return spec.MayUseTransactionalID(resource), "", nil
+	case "DescribeTopic":
+		return spec.MayDescribeTopic(resource), "", nil
 	case "CreateTopic", "DeleteTopic", "AlterTopic":
 		return spec.MayAdminTopic(resource), "", nil
 	case "DescribeTopicDynamicConfiguration":

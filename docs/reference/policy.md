@@ -92,6 +92,7 @@ or transactional id, through [`POST /v1/authorize`](http-api.md#post-v1authorize
 |---|---|---|
 | Produce | `WriteData` on every topic (`topics`, `writeTopics`, `adminTopics`) | `TOPIC_AUTHORIZATION_FAILED` (29) |
 | Fetch | `ReadData` on every topic (`topics`, `readTopics`) | `TOPIC_AUTHORIZATION_FAILED` (29) |
+| Metadata | `DescribeTopic` on each topic (any grant on it); auto-creation also `CreateTopic` | an all-topics answer leaves the topic out; a topic named is answered 29 with no partitions |
 | FindCoordinator, group | `Group` (`groups`) | `GROUP_AUTHORIZATION_FAILED` (30) |
 | FindCoordinator, transaction | `TransactionalId` (`transactionalIds`) | `TRANSACTIONAL_ID_AUTHORIZATION_FAILED` (53) |
 | CreateTopics | `CreateTopic` on every topic (`adminTopics`) | `TOPIC_AUTHORIZATION_FAILED` (29) |
@@ -107,7 +108,13 @@ answered by the proxy itself, in order with the broker's other responses, so
 the client reports the missing grant by name; the server log names the
 service, action and resource.
 
-The data plane passes unchecked: produce and fetch (checked above), Metadata,
+Metadata is answered as MSK answers it: the broker's reply is filtered to the
+topics the service may describe, and a request that asks the broker to
+auto-create topics has that flag cleared unless the service may create every
+topic it names. A topic whose creation was refused that way comes back 29
+rather than as missing.
+
+The data plane passes unchecked: produce and fetch (checked above),
 ListOffsets, the group protocol after FindCoordinator, the transaction
 protocol, DescribeCluster and client telemetry. The cluster-level grants have
 no spec field, so only a service on the shared role (no `permissions`) may
@@ -125,7 +132,7 @@ Two things to know:
   both. A service only meets this when it already touches a topic its spec
   does not grant.
 - **Clients are held to classic protocol versions** for the requests the proxy
-  decodes (Produce v8, Fetch v11, FindCoordinator v2, CreateTopics v4,
+  decodes (Produce v8, Fetch v11, FindCoordinator v2, Metadata v8, CreateTopics v4,
   DeleteTopics v3, DeleteRecords v1, CreatePartitions v1, DescribeConfigs v3,
   AlterConfigs v1, IncrementalAlterConfigs v0 — the last before Kafka's
   "flexible" encoding), via the ApiVersions reply. A request above its cap

@@ -48,15 +48,22 @@ func newPolicy() *policy {
 		"WriteData/allowed":   true,
 		"ReadData/allowed":    true,
 		"Group/allowed-group": true,
+		// Every topic action depends on describing it; "denied" is described
+		// but not read or written, so Produce and Fetch are what refuse it.
+		// "hidden" is not even described.
+		"DescribeTopic/allowed": true,
+		"DescribeTopic/denied":  true,
 	}}
 }
 
 // authzHarness starts kfake and the proxy in front of it, returning the
 // proxy's address.
-func authzHarness(t *testing.T, authz proxy.KafkaAuthorizer) string {
+func authzHarness(t *testing.T, authz proxy.KafkaAuthorizer, opts ...kfake.Opt) string {
 	t.Helper()
 
-	cluster, err := kfake.NewCluster(kfake.NumBrokers(1), kfake.SeedTopics(1, "allowed", "denied"))
+	cluster, err := kfake.NewCluster(append([]kfake.Opt{
+		kfake.NumBrokers(1), kfake.SeedTopics(1, "allowed", "denied", "hidden"),
+	}, opts...)...)
 	if err != nil {
 		t.Fatalf("kfake: %v", err)
 	}
@@ -312,6 +319,25 @@ func mskIAMPayloadFor(t *testing.T, host string) []byte {
 // (ignoring ApiVersions) is disconnected, not decoded as the classic format.
 func TestAnAdminRequestAboveTheCapClosesTheConnection(t *testing.T) {
 	t.Parallel()
+	// DeleteTopics v3, the cap, naming "denied": answered by the proxy.
+	body := binary.BigEndian.AppendUint32(nil, 1)
+	body = appendKString(body, "denied")
+	body = binary.BigEndian.AppendUint32(body, 1000)
+	aboveTheCap(t, 20, 3, body)
+}
+
+// Metadata is filtered by parsing it, so it is held to the classic versions
+// too (localiam#99): v8 is answered, v9 closes the connection.
+func TestAMetadataRequestAboveTheCapClosesTheConnection(t *testing.T) {
+	t.Parallel()
+	// All topics, no auto-creation, no authorized operations.
+	aboveTheCap(t, 3, 8, []byte{0xff, 0xff, 0xff, 0xff, 0, 0, 0})
+}
+
+// aboveTheCap sends api at version capped, which must be answered, then at
+// capped+1 (flexible), which must close the connection.
+func aboveTheCap(t *testing.T, api, capped int16, body []byte) {
+	t.Helper()
 	conn := kdial(t, authzHarness(t, newPolicy()))
 	kwrite(t, conn, kafkaRequest(17, 1, 1, appendKString(nil, "AWS_MSK_IAM")))
 	_ = kread(t, conn)
@@ -321,20 +347,15 @@ func TestAnAdminRequestAboveTheCapClosesTheConnection(t *testing.T) {
 	if resp := kread(t, conn); binary.BigEndian.Uint16(resp[4:6]) != 0 {
 		t.Fatalf("authentication failed: error code %d", binary.BigEndian.Uint16(resp[4:6]))
 	}
-	// DeleteTopics v3, the cap, naming "denied": answered by the proxy.
-	body := binary.BigEndian.AppendUint32(nil, 1)
-	body = appendKString(body, "denied")
-	body = binary.BigEndian.AppendUint32(body, 1000)
-	kwrite(t, conn, kafkaRequest(20, 3, 3, body))
+	kwrite(t, conn, kafkaRequest(api, capped, 3, body))
 	if resp := kread(t, conn); binary.BigEndian.Uint32(resp[0:4]) != 3 {
-		t.Fatalf("v3: correlation %d", binary.BigEndian.Uint32(resp[0:4]))
+		t.Fatalf("v%d: correlation %d", capped, binary.BigEndian.Uint32(resp[0:4]))
 	}
-	// The same at v4, which is flexible.
-	kwrite(t, conn, kafkaRequest(20, 4, 4, body))
+	kwrite(t, conn, kafkaRequest(api, capped+1, 4, body))
 	if err := conn.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := conn.Read(make([]byte, 1)); err == nil {
-		t.Fatal("a v4 DeleteTopics was answered")
+		t.Fatalf("api %d v%d was answered", api, capped+1)
 	}
 }
