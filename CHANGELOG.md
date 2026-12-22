@@ -9,6 +9,13 @@ The project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 The sections for v0.0.4 and earlier were reconstructed from those releases'
 notes when this file was started.
 
+## [0.9.0](https://github.com/blairham/localiam/compare/v0.8.0...v0.9.0) (2026-12-22)
+
+
+### Added
+
+* **kafka:** filter Metadata to the topics a service may describe ([#102](https://github.com/blairham/localiam/issues/102)) ([225ebb5](https://github.com/blairham/localiam/commit/225ebb51a7d4ba5935bcb246d6bbcfa908d5ff89))
+
 ## [0.8.0](https://github.com/blairham/localiam/compare/v0.7.0...v0.8.0) (2026-12-22)
 
 
