@@ -15,9 +15,9 @@ import (
 	"os"
 	"time"
 
-	"github.com/blairham/localiam/internal/issuer"
-	"github.com/blairham/localiam/internal/server"
-	"github.com/blairham/localiam/verify"
+	"github.com/kindstack-io/localiam/internal/issuer"
+	"github.com/kindstack-io/localiam/internal/server"
+	"github.com/kindstack-io/localiam/verify"
 )
 
 func runAgent(args []string) error {

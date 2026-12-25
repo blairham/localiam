@@ -16,7 +16,7 @@ import (
 
 	"github.com/go-sql-driver/mysql"
 
-	"github.com/blairham/localiam/internal/proxy"
+	"github.com/kindstack-io/localiam/internal/proxy"
 )
 
 // writeBundle issues a certificate for myHost from a new CA and writes the

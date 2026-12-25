@@ -17,8 +17,8 @@ import (
 	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
 	"github.com/redis/go-redis/v9"
 
-	"github.com/blairham/localiam/internal/proxy"
-	"github.com/blairham/localiam/verify"
+	"github.com/kindstack-io/localiam/internal/proxy"
+	"github.com/kindstack-io/localiam/verify"
 )
 
 const (

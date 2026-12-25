@@ -14,9 +14,9 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
 
-	"github.com/blairham/localiam/internal/policy"
-	"github.com/blairham/localiam/internal/server"
-	"github.com/blairham/localiam/verify"
+	"github.com/kindstack-io/localiam/internal/policy"
+	"github.com/kindstack-io/localiam/internal/server"
+	"github.com/kindstack-io/localiam/verify"
 )
 
 // AWS's published SigV4 example credentials — never anything real.

@@ -16,10 +16,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/blairham/localiam/internal/policy"
-	"github.com/blairham/localiam/internal/server"
-	"github.com/blairham/localiam/internal/sts"
-	"github.com/blairham/localiam/verify"
+	"github.com/kindstack-io/localiam/internal/policy"
+	"github.com/kindstack-io/localiam/internal/server"
+	"github.com/kindstack-io/localiam/internal/sts"
+	"github.com/kindstack-io/localiam/verify"
 )
 
 // configFiles are the files `localiam server` is configured from: the

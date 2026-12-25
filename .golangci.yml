@@ -203,7 +203,7 @@ formatters:
   settings:
     goimports:
       local-prefixes:
-        - github.com/blairham/localiam
+        - github.com/kindstack-io/localiam
 
     gofumpt:
       extra:
@@ -215,7 +215,7 @@ formatters:
       sections:
         - standard
         - default
-        - prefix(github.com/blairham/localiam)
+        - prefix(github.com/kindstack-io/localiam)
 
     golines:
       max-len: 120

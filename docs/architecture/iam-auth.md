@@ -181,7 +181,7 @@ itself — anything that can mint can pass that check.
 ## The image
 
 One image runs every role (`localiam agent`, `server`, `proxy`), published as
-`ghcr.io/blairham/localiam:<version>`. The roles share the verifier, the
+`ghcr.io/kindstack-io/localiam:<version>`. The roles share the verifier, the
 credential store and the client, so separate images would carry the same
 binary; one image also means an agent and a server can never be two versions
 that disagree about the registration API.

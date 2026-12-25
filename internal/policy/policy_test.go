@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/blairham/localiam/internal/policy"
+	"github.com/kindstack-io/localiam/internal/policy"
 )
 
 func load(t *testing.T, name string) *policy.Spec {

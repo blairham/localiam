@@ -20,8 +20,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/feature/rds/auth"
 	"github.com/go-sql-driver/mysql"
 
-	"github.com/blairham/localiam/internal/proxy"
-	"github.com/blairham/localiam/verify"
+	"github.com/kindstack-io/localiam/internal/proxy"
+	"github.com/kindstack-io/localiam/verify"
 )
 
 const (

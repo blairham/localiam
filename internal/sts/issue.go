@@ -18,7 +18,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/blairham/localiam/verify"
+	"github.com/kindstack-io/localiam/verify"
 )
 
 // Session lifetimes, in seconds, as AWS bounds them: AssumeRole from 15

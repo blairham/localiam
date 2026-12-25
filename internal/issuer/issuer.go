@@ -42,7 +42,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/blairham/localiam/verify"
+	"github.com/kindstack-io/localiam/verify"
 )
 
 // CredentialsPath is the Pod Identity agent's endpoint. The full URI a workload

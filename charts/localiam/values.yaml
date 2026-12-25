@@ -4,7 +4,7 @@
 # the repository before running it anywhere shared.
 
 image:
-  repository: ghcr.io/blairham/localiam
+  repository: ghcr.io/kindstack-io/localiam
   # Defaults to the chart's appVersion when unset. Pin an immutable tag or a
   # digest — a moving tag makes a rollout unreproducible.
   tag: ""

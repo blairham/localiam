@@ -31,8 +31,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/blairham/localiam/internal/policy"
-	"github.com/blairham/localiam/verify"
+	"github.com/kindstack-io/localiam/internal/policy"
+	"github.com/kindstack-io/localiam/verify"
 )
 
 // keyAllowed is the authorize response field. Named because the linter is right

@@ -14,7 +14,7 @@ reason, the client does not.
 | `localiam: credential expired: <key> lapsed 2m ago` | The token is inside its window, but the **credential** that signed it has expired. | The client caches credentials past their expiry instead of letting the SDK refresh them. Shorten the agent's `-ttl` to reproduce faster. |
 | `localiam: token not yet valid: signed 7m0s in the future` | `X-Amz-Date` is more than 5 minutes ahead of the server's clock. | Clock skew between the client's container and the server. |
 | `localiam: unknown access key: ASIA…` | The server has never seen the key that signed the token. | The agent was started without `-register`, cannot reach the server, or the server restarted and lost its in-memory store (restart the agents too). Or the client is using credentials that did not come from the agent — check for `AWS_PROFILE`, `AWS_ACCESS_KEY_ID` or `~/.aws` in the client's environment. |
-| `localiam: signature mismatch` | The signature does not match the canonical request. | The token was altered in transit, or a hand-written signer canonicalizes differently from AWS. A real bug here — in a client or in localiam — is worth [an issue](https://github.com/blairham/localiam/issues); a token localiam should have **rejected** but accepted is a [security report](../SECURITY.md). |
+| `localiam: signature mismatch` | The signature does not match the canonical request. | The token was altered in transit, or a hand-written signer canonicalizes differently from AWS. A real bug here — in a client or in localiam — is worth [an issue](https://github.com/kindstack-io/localiam/issues); a token localiam should have **rejected** but accepted is a [security report](../SECURITY.md). |
 | `localiam: unexpected host: signed against "a", want "b"` | The token was signed for a different endpoint. | Redis: the client's replication group id differs from the proxy's `-redis-replication-group`. Postgres: the client dials a different host:port than `-pg-host`/`-pg-port` — tokens are signed over the address the **client** was configured with. Kafka: set `-kafka-host` to the name clients dial. |
 | `localiam: unexpected action: token is for DBUser "a", startup named "b"` | The RDS token was minted for a different Postgres user. | The client minted with one `--username` and connects as another. |
 | `localiam: unexpected action: token is for user "a", AUTH named "b"` | The ElastiCache token was minted for a different Redis user. | Same, for Redis `AUTH <user> <token>`. |
@@ -48,7 +48,7 @@ because it could never verify. Check `-register` and `-register-token` against
 the server's address and `-token`.
 
 **`ImagePullBackOff`.** Check the tag exists — images are published as
-`ghcr.io/blairham/localiam:<version>` with no `v` prefix (`0.0.0`, not
+`ghcr.io/kindstack-io/localiam:<version>` with no `v` prefix (`0.0.0`, not
 `v0.0.0`). A locally built `localiam:dev` exists only on the machine that built
 it: load it into the cluster (`kind load docker-image localiam:dev`) and set
 `imagePullPolicy: IfNotPresent`. See [Kubernetes](kubernetes.md#the-image).

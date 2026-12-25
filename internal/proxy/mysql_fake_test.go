@@ -17,7 +17,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/blairham/localiam/internal/proxy"
+	"github.com/kindstack-io/localiam/internal/proxy"
 )
 
 // The fake backend's accounts. myDBUser and myOtherIAMUser are auth_socket

@@ -16,8 +16,8 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/blairham/localiam/internal/client"
-	"github.com/blairham/localiam/internal/proxy"
+	"github.com/kindstack-io/localiam/internal/client"
+	"github.com/kindstack-io/localiam/internal/proxy"
 )
 
 // runProxy runs auth terminators as a SIDECAR IN THE STORE'S OWN POD.

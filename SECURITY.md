@@ -64,8 +64,8 @@ Verify the signature, then the archives against it:
 VERSION=v0.0.5
 cosign verify-blob \
   --certificate-identity-regexp '^https://github\.com/blairham/\.github/\.github/workflows/go-release\.yml@' \
-  --certificate-github-workflow-repository blairham/localiam \
-  --certificate-github-workflow-sha "$(gh api "repos/blairham/localiam/commits/$VERSION" --jq .sha)" \
+  --certificate-github-workflow-repository kindstack-io/localiam \
+  --certificate-github-workflow-sha "$(gh api "repos/kindstack-io/localiam/commits/$VERSION" --jq .sha)" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   --bundle checksums.txt.sigstore.json checksums.txt
 sha256sum --check --ignore-missing checksums.txt
@@ -76,17 +76,17 @@ workflow run, commit and tag produced it. It is in GitHub's attestation store
 and attached to the release as `localiam-$VERSION.intoto.jsonl`:
 
 ```sh
-gh attestation verify localiam_Linux_x86_64.tar.gz --repo blairham/localiam \
+gh attestation verify localiam_Linux_x86_64.tar.gz --repo kindstack-io/localiam \
   --signer-workflow blairham/.github/.github/workflows/go-release.yml
 ```
 
 **Images.** Each published image is signed by digest:
 
 ```sh
-cosign verify "ghcr.io/blairham/localiam:${VERSION#v}" \
+cosign verify "ghcr.io/kindstack-io/localiam:${VERSION#v}" \
   --certificate-identity-regexp '^https://github\.com/blairham/\.github/\.github/workflows/go-release\.yml@' \
-  --certificate-github-workflow-repository blairham/localiam \
-  --certificate-github-workflow-sha "$(gh api "repos/blairham/localiam/commits/$VERSION" --jq .sha)" \
+  --certificate-github-workflow-repository kindstack-io/localiam \
+  --certificate-github-workflow-sha "$(gh api "repos/kindstack-io/localiam/commits/$VERSION" --jq .sha)" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
@@ -95,10 +95,15 @@ repository's attestations. The subject is the multi-arch index, so check it by
 tag (image tags carry no `v`):
 
 ```sh
-gh attestation verify "oci://ghcr.io/blairham/localiam:${VERSION#v}" \
-  --repo blairham/localiam \
+gh attestation verify "oci://ghcr.io/kindstack-io/localiam:${VERSION#v}" \
+  --repo kindstack-io/localiam \
   --signer-workflow blairham/.github/.github/workflows/go-release.yml
 ```
+
+**Releases up to v0.9.0** were built while the repository was
+`blairham/localiam`, and their certificates and provenance name it. Their images
+are `ghcr.io/blairham/localiam:<version>`. To verify one of them, use
+`blairham/localiam` wherever the commands above say `kindstack-io/localiam`.
 
 **Tags released before the move to blairham/.github** (v0.0.4 and earlier)
 were signed by this repository's own `goreleaser.yml`. Verify those with
@@ -111,7 +116,7 @@ attached as `localiam.intoto.jsonl`, and their images carry no provenance.
 ## Reporting a vulnerability
 
 **Do not open a public issue.** Report it privately through GitHub:
-[Security → Report a vulnerability](https://github.com/blairham/localiam/security/advisories/new).
+[Security → Report a vulnerability](https://github.com/kindstack-io/localiam/security/advisories/new).
 
 Please include the affected version or commit, what an attacker can do, and
 the steps to reproduce. You should receive a response within a week.

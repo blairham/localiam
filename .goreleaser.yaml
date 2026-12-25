@@ -64,7 +64,7 @@ notarize:
         wait: true
 
 
-# The image the Helm charts pull: ghcr.io/blairham/localiam:<version>, the
+# The image the Helm charts pull: ghcr.io/kindstack-io/localiam:<version>, the
 # same binaries as the archives plus the gated /bin/sh.
 #
 # dockers_v2 traps (measured on blairham/sh): --snapshot builds per-arch and
@@ -77,7 +77,7 @@ dockers_v2:
       - localiam
       - sh
     images:
-      - ghcr.io/blairham/localiam
+      - ghcr.io/kindstack-io/localiam
     dockerfile: Dockerfile
     flags:
       - --target=release
@@ -92,8 +92,8 @@ dockers_v2:
     labels:
       org.opencontainers.image.title: localiam
       org.opencontainers.image.description: Local AWS IAM data-plane auth for Redis, Postgres and Kafka — a test tool
-      org.opencontainers.image.url: https://github.com/blairham/localiam
-      org.opencontainers.image.source: https://github.com/blairham/localiam
+      org.opencontainers.image.url: https://github.com/kindstack-io/localiam
+      org.opencontainers.image.source: https://github.com/kindstack-io/localiam
       org.opencontainers.image.licenses: Apache-2.0
       org.opencontainers.image.version: "{{ .Version }}"
       org.opencontainers.image.revision: "{{ .FullCommit }}"
@@ -161,4 +161,4 @@ release:
   prerelease: auto
   mode: replace
   footer: |
-    **Full Changelog**: https://github.com/blairham/localiam/compare/{{ .PreviousTag }}...{{ .Tag }}
+    **Full Changelog**: https://github.com/kindstack-io/localiam/compare/{{ .PreviousTag }}...{{ .Tag }}

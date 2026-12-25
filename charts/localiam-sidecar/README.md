@@ -46,7 +46,7 @@ spec:
 | `roleArn` | *(required)* | Role the issued credentials authenticate as. |
 | `server` | *(required)* | The server's URL. |
 | `registrationSecret` | *(required)* | `{name, key}` of a Secret in this namespace holding the registration token (`key` defaults to `register-token`). |
-| `image` | `ghcr.io/blairham/localiam:0.0.0` | |
+| `image` | `ghcr.io/kindstack-io/localiam:0.0.0` | |
 | `port` | `1338` | Loopback port for the Pod Identity contract. |
 | `ttl` | `15m` | Credential lifetime; shorten it to surface refresh bugs faster. |
 | `native` | `false` | Render `restartPolicy: Always`, for use under `initContainers`. |

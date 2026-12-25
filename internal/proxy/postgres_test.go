@@ -29,8 +29,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/blairham/localiam/internal/proxy"
-	"github.com/blairham/localiam/verify"
+	"github.com/kindstack-io/localiam/internal/proxy"
+	"github.com/kindstack-io/localiam/verify"
 )
 
 const (

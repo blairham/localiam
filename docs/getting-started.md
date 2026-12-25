@@ -13,7 +13,7 @@ credentials, and watch localiam accept it — and reject it when it is wrong.
 ## 1. Build
 
 ```sh
-git clone https://github.com/blairham/localiam
+git clone https://github.com/kindstack-io/localiam
 cd localiam
 make build            # -> dist/localiam
 ```

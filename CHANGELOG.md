@@ -9,72 +9,72 @@ The project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 The sections for v0.0.4 and earlier were reconstructed from those releases'
 notes when this file was started.
 
-## [0.9.0](https://github.com/blairham/localiam/compare/v0.8.0...v0.9.0) (2026-12-22)
+## [0.9.0](https://github.com/kindstack-io/localiam/compare/v0.8.0...v0.9.0) (2026-12-22)
 
 
 ### Added
 
-* **kafka:** filter Metadata to the topics a service may describe ([#102](https://github.com/blairham/localiam/issues/102)) ([225ebb5](https://github.com/blairham/localiam/commit/225ebb51a7d4ba5935bcb246d6bbcfa908d5ff89))
+* **kafka:** filter Metadata to the topics a service may describe ([#102](https://github.com/kindstack-io/localiam/issues/102)) ([225ebb5](https://github.com/kindstack-io/localiam/commit/225ebb51a7d4ba5935bcb246d6bbcfa908d5ff89))
 
-## [0.8.0](https://github.com/blairham/localiam/compare/v0.7.0...v0.8.0) (2026-12-22)
+## [0.8.0](https://github.com/kindstack-io/localiam/compare/v0.7.0...v0.8.0) (2026-12-22)
 
 
 ### Added
 
-* **kafka:** authorize the admin APIs like MSK ([#100](https://github.com/blairham/localiam/issues/100)) ([8dd5cbe](https://github.com/blairham/localiam/commit/8dd5cbeb4174f29c08a332b73e6b0bef9ff35e5f))
-* **sts:** answer AssumeRoleWithWebIdentity and GetAccessKeyInfo ([#96](https://github.com/blairham/localiam/issues/96)) ([c22fad4](https://github.com/blairham/localiam/commit/c22fad4a67a96d6b2209e5e3e606c3e9da3bbac2))
+* **kafka:** authorize the admin APIs like MSK ([#100](https://github.com/kindstack-io/localiam/issues/100)) ([8dd5cbe](https://github.com/kindstack-io/localiam/commit/8dd5cbeb4174f29c08a332b73e6b0bef9ff35e5f))
+* **sts:** answer AssumeRoleWithWebIdentity and GetAccessKeyInfo ([#96](https://github.com/kindstack-io/localiam/issues/96)) ([c22fad4](https://github.com/kindstack-io/localiam/commit/c22fad4a67a96d6b2209e5e3e606c3e9da3bbac2))
 
 
 ### Fixed
 
-* **kafka:** hold transaction.version at 1 with Produce under authorization ([#101](https://github.com/blairham/localiam/issues/101)) ([fefb6f8](https://github.com/blairham/localiam/commit/fefb6f889ec0a2730db985d2a0a12e4edbbf484f))
+* **kafka:** hold transaction.version at 1 with Produce under authorization ([#101](https://github.com/kindstack-io/localiam/issues/101)) ([fefb6f8](https://github.com/kindstack-io/localiam/commit/fefb6f889ec0a2730db985d2a0a12e4edbbf484f))
 
-## [0.7.0](https://github.com/blairham/localiam/compare/v0.6.0...v0.7.0) (2026-12-21)
-
-
-### Added
-
-* **sts:** answer AssumeRole and GetSessionToken with session credentials ([#94](https://github.com/blairham/localiam/issues/94)) ([43fd82c](https://github.com/blairham/localiam/commit/43fd82c77aa99f958e383d0f0f14cab9be915c3e))
-* **sts:** answer presigned GetCallerIdentity, the EKS token form ([#92](https://github.com/blairham/localiam/issues/92)) ([f5d2e34](https://github.com/blairham/localiam/commit/f5d2e34c35b30e0ff3f572caa51db41259e2fe32))
-
-## [0.6.0](https://github.com/blairham/localiam/compare/v0.5.0...v0.6.0) (2026-12-21)
+## [0.7.0](https://github.com/kindstack-io/localiam/compare/v0.6.0...v0.7.0) (2026-12-21)
 
 
 ### Added
 
-* **proxy:** log in to a SASL_PLAINTEXT Kafka backend as a broker user ([#89](https://github.com/blairham/localiam/issues/89)) ([06d0aad](https://github.com/blairham/localiam/commit/06d0aade49484b4026092d21c9feb962fa0cd7e7))
+* **sts:** answer AssumeRole and GetSessionToken with session credentials ([#94](https://github.com/kindstack-io/localiam/issues/94)) ([43fd82c](https://github.com/kindstack-io/localiam/commit/43fd82c77aa99f958e383d0f0f14cab9be915c3e))
+* **sts:** answer presigned GetCallerIdentity, the EKS token form ([#92](https://github.com/kindstack-io/localiam/issues/92)) ([f5d2e34](https://github.com/kindstack-io/localiam/commit/f5d2e34c35b30e0ff3f572caa51db41259e2fe32))
 
-## [0.5.0](https://github.com/blairham/localiam/compare/v0.4.0...v0.5.0) (2026-12-21)
-
-
-### Added
-
-* **proxy:** one Kafka proxy spec serves every broker, checking the name each client dialed ([#87](https://github.com/blairham/localiam/issues/87)) ([ba721d1](https://github.com/blairham/localiam/commit/ba721d18b9dc6c5f57efbf68292bcbbaf86a2551))
-
-## [0.4.0](https://github.com/blairham/localiam/compare/v0.3.0...v0.4.0) (2026-12-21)
+## [0.6.0](https://github.com/kindstack-io/localiam/compare/v0.5.0...v0.6.0) (2026-12-21)
 
 
 ### Added
 
-* **proxy:** the Redis proxy serves TLS and fronts a mixed ElastiCache user group ([#85](https://github.com/blairham/localiam/issues/85)) ([70c9f5f](https://github.com/blairham/localiam/commit/70c9f5f2e12823724e21f845b1aa9c77207a6a3c))
+* **proxy:** log in to a SASL_PLAINTEXT Kafka backend as a broker user ([#89](https://github.com/kindstack-io/localiam/issues/89)) ([06d0aad](https://github.com/kindstack-io/localiam/commit/06d0aade49484b4026092d21c9feb962fa0cd7e7))
 
-## [0.3.0](https://github.com/blairham/localiam/compare/v0.2.0...v0.3.0) (2026-12-18)
+## [0.5.0](https://github.com/kindstack-io/localiam/compare/v0.4.0...v0.5.0) (2026-12-21)
+
+
+### Added
+
+* **proxy:** one Kafka proxy spec serves every broker, checking the name each client dialed ([#87](https://github.com/kindstack-io/localiam/issues/87)) ([ba721d1](https://github.com/kindstack-io/localiam/commit/ba721d18b9dc6c5f57efbf68292bcbbaf86a2551))
+
+## [0.4.0](https://github.com/kindstack-io/localiam/compare/v0.3.0...v0.4.0) (2026-12-21)
+
+
+### Added
+
+* **proxy:** the Redis proxy serves TLS and fronts a mixed ElastiCache user group ([#85](https://github.com/kindstack-io/localiam/issues/85)) ([70c9f5f](https://github.com/kindstack-io/localiam/commit/70c9f5f2e12823724e21f845b1aa9c77207a6a3c))
+
+## [0.3.0](https://github.com/kindstack-io/localiam/compare/v0.2.0...v0.3.0) (2026-12-18)
 
 
 ### ⚠ BREAKING CHANGES
 
-* **proxy:** Postgres IAM users are rds_iam roles, beside password logins ([#82](https://github.com/blairham/localiam/issues/82))
+* **proxy:** Postgres IAM users are rds_iam roles, beside password logins ([#82](https://github.com/kindstack-io/localiam/issues/82))
 
 ### Added
 
-* **proxy:** Postgres IAM users are rds_iam roles, beside password logins ([#82](https://github.com/blairham/localiam/issues/82)) ([497eb3e](https://github.com/blairham/localiam/commit/497eb3ef73b5c538a9efe1ba385ccabc2a615d4a))
+* **proxy:** Postgres IAM users are rds_iam roles, beside password logins ([#82](https://github.com/kindstack-io/localiam/issues/82)) ([497eb3e](https://github.com/kindstack-io/localiam/commit/497eb3ef73b5c538a9efe1ba385ccabc2a615d4a))
 
 
 ### Fixed
 
-* **proxy:** never relay an RDS IAM token to MySQL as a password ([#84](https://github.com/blairham/localiam/issues/84)) ([737d37b](https://github.com/blairham/localiam/commit/737d37b653cfeb3bb21bcfbeaf653e885aeb48d9)), closes [#81](https://github.com/blairham/localiam/issues/81)
+* **proxy:** never relay an RDS IAM token to MySQL as a password ([#84](https://github.com/kindstack-io/localiam/issues/84)) ([737d37b](https://github.com/kindstack-io/localiam/commit/737d37b653cfeb3bb21bcfbeaf653e885aeb48d9)), closes [#81](https://github.com/kindstack-io/localiam/issues/81)
 
-## [0.2.0](https://github.com/blairham/localiam/compare/v0.1.0...v0.2.0) (2026-12-17)
+## [0.2.0](https://github.com/kindstack-io/localiam/compare/v0.1.0...v0.2.0) (2026-12-17)
 
 
 ### ⚠ BREAKING CHANGES
@@ -83,20 +83,20 @@ notes when this file was started.
 
 ### Added
 
-* **proxy:** log MySQL IAM sessions in as their own user, with no backend password ([#80](https://github.com/blairham/localiam/issues/80)) ([b224676](https://github.com/blairham/localiam/commit/b2246761d95102f2db9d3b744e55d3f42e0a7e00))
-* **proxy:** serve MySQL clients a certificate from a file, with its renewals ([#79](https://github.com/blairham/localiam/issues/79)) ([d583eff](https://github.com/blairham/localiam/commit/d583eff1c50145bb7788e86cf6597fe72af5e93d))
+* **proxy:** log MySQL IAM sessions in as their own user, with no backend password ([#80](https://github.com/kindstack-io/localiam/issues/80)) ([b224676](https://github.com/kindstack-io/localiam/commit/b2246761d95102f2db9d3b744e55d3f42e0a7e00))
+* **proxy:** serve MySQL clients a certificate from a file, with its renewals ([#79](https://github.com/kindstack-io/localiam/issues/79)) ([d583eff](https://github.com/kindstack-io/localiam/commit/d583eff1c50145bb7788e86cf6597fe72af5e93d))
 
 
 ### Fixed
 
-* **server:** keep request-derived text from breaking a log line ([#77](https://github.com/blairham/localiam/issues/77)) ([02c1e8a](https://github.com/blairham/localiam/commit/02c1e8a60d762aca46b25c6fe16bb2b45756fbe2))
+* **server:** keep request-derived text from breaking a log line ([#77](https://github.com/kindstack-io/localiam/issues/77)) ([02c1e8a](https://github.com/kindstack-io/localiam/commit/02c1e8a60d762aca46b25c6fe16bb2b45756fbe2))
 
-## [0.1.0](https://github.com/blairham/localiam/compare/v0.0.8...v0.1.0) (2026-12-17)
+## [0.1.0](https://github.com/kindstack-io/localiam/compare/v0.0.8...v0.1.0) (2026-12-17)
 
 
 ### Added
 
-* **server:** bind sessions to a service without a static key for it ([#74](https://github.com/blairham/localiam/issues/74)) ([074438a](https://github.com/blairham/localiam/commit/074438a81df3d4a129d94d4c3d71d0028c63ca9f))
+* **server:** bind sessions to a service without a static key for it ([#74](https://github.com/kindstack-io/localiam/issues/74)) ([074438a](https://github.com/kindstack-io/localiam/commit/074438a81df3d4a129d94d4c3d71d0028c63ca9f))
 
 ## [0.0.8] - 2026-12-17
 
@@ -217,12 +217,12 @@ notes when this file was started.
 
 First release.
 
-[0.0.8]: https://github.com/blairham/localiam/compare/v0.0.7...v0.0.8
-[0.0.7]: https://github.com/blairham/localiam/compare/v0.0.6...v0.0.7
-[0.0.6]: https://github.com/blairham/localiam/compare/v0.0.5...v0.0.6
-[0.0.5]: https://github.com/blairham/localiam/compare/v0.0.4...v0.0.5
-[0.0.4]: https://github.com/blairham/localiam/compare/v0.0.3...v0.0.4
-[0.0.3]: https://github.com/blairham/localiam/compare/v0.0.2...v0.0.3
-[0.0.2]: https://github.com/blairham/localiam/compare/v0.0.1...v0.0.2
-[0.0.1]: https://github.com/blairham/localiam/compare/v0.0.0...v0.0.1
-[0.0.0]: https://github.com/blairham/localiam/releases/tag/v0.0.0
+[0.0.8]: https://github.com/kindstack-io/localiam/compare/v0.0.7...v0.0.8
+[0.0.7]: https://github.com/kindstack-io/localiam/compare/v0.0.6...v0.0.7
+[0.0.6]: https://github.com/kindstack-io/localiam/compare/v0.0.5...v0.0.6
+[0.0.5]: https://github.com/kindstack-io/localiam/compare/v0.0.4...v0.0.5
+[0.0.4]: https://github.com/kindstack-io/localiam/compare/v0.0.3...v0.0.4
+[0.0.3]: https://github.com/kindstack-io/localiam/compare/v0.0.2...v0.0.3
+[0.0.2]: https://github.com/kindstack-io/localiam/compare/v0.0.1...v0.0.2
+[0.0.1]: https://github.com/kindstack-io/localiam/compare/v0.0.0...v0.0.1
+[0.0.0]: https://github.com/kindstack-io/localiam/releases/tag/v0.0.0

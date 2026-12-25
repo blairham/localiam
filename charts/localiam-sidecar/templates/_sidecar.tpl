@@ -9,7 +9,7 @@ message rather than producing a pod that cannot work.
 
 {{/* The image, pinned to this chart's appVersion unless overridden. */}}
 {{- define "localiam-sidecar.image" -}}
-{{- default "ghcr.io/blairham/localiam:0.0.0" .image }}
+{{- default "ghcr.io/kindstack-io/localiam:0.0.0" .image }}
 {{- end }}
 
 {{- define "localiam-sidecar.securityContext" -}}
@@ -32,7 +32,7 @@ localiam-sidecar.agent — the credential agent, one per workload pod.
   roleArn              (required) role the issued credentials authenticate as
   server               (required) the localiam server's URL, e.g. http://localiam.localiam:8080
   registrationSecret   (required) {name, key} of a Secret holding the server's registration token
-  image                default ghcr.io/blairham/localiam:0.0.0
+  image                default ghcr.io/kindstack-io/localiam:0.0.0
   port                 loopback port for the Pod Identity contract, default 1338
   ttl                  credential lifetime, e.g. 2m; default 15m
   native               true renders a native sidecar (restartPolicy: Always) for
@@ -95,7 +95,7 @@ front of a store that listens on loopback with authentication disabled. Give
 any of redis, postgres, kafka; at least one is required.
 
   server     (required) the localiam server's URL
-  image      default ghcr.io/blairham/localiam:0.0.0
+  image      default ghcr.io/kindstack-io/localiam:0.0.0
   redis      {port: 6379, backend: 127.0.0.1:6380, replicationGroup (required)}
   postgres   {port: 5432, backend: 127.0.0.1:5433, host (required), signedPort: 5432}
              host/signedPort are what CLIENTS are configured with — their

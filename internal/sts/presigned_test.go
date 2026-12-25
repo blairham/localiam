@@ -18,8 +18,8 @@ import (
 	awssts "github.com/aws/aws-sdk-go-v2/service/sts"
 	smithyhttp "github.com/aws/smithy-go/transport/http"
 
-	"github.com/blairham/localiam/internal/sts"
-	"github.com/blairham/localiam/verify"
+	"github.com/kindstack-io/localiam/internal/sts"
+	"github.com/kindstack-io/localiam/verify"
 )
 
 // eksToken is what aws-iam-authenticator's token generator presigns for cluster "demo": the Go

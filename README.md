@@ -1,10 +1,10 @@
 # localiam
 
-[![CI](https://github.com/blairham/localiam/actions/workflows/ci.yml/badge.svg)](https://github.com/blairham/localiam/actions/workflows/ci.yml)
-[![CodeQL](https://github.com/blairham/localiam/actions/workflows/codeql.yml/badge.svg)](https://github.com/blairham/localiam/actions/workflows/codeql.yml)
-[![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/blairham/localiam/badge)](https://scorecard.dev/viewer/?uri=github.com/blairham/localiam)
-[![Go Reference](https://pkg.go.dev/badge/github.com/blairham/localiam/verify.svg)](https://pkg.go.dev/github.com/blairham/localiam/verify)
-[![Go version](https://img.shields.io/github/go-mod/go-version/blairham/localiam)](go.mod)
+[![CI](https://github.com/kindstack-io/localiam/actions/workflows/ci.yml/badge.svg)](https://github.com/kindstack-io/localiam/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/kindstack-io/localiam/actions/workflows/codeql.yml/badge.svg)](https://github.com/kindstack-io/localiam/actions/workflows/codeql.yml)
+[![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/kindstack-io/localiam/badge)](https://scorecard.dev/viewer/?uri=github.com/kindstack-io/localiam)
+[![Go Reference](https://pkg.go.dev/badge/github.com/kindstack-io/localiam/verify.svg)](https://pkg.go.dev/github.com/kindstack-io/localiam/verify)
+[![Go version](https://img.shields.io/github/go-mod/go-version/kindstack-io/localiam)](go.mod)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
 **LocalIAM** verifies the AWS SigV4-presigned tokens services present as
@@ -76,7 +76,7 @@ One binary, one image; the subcommand picks the role:
 | proxy | `localiam proxy` | a sidecar container in each store's pod, in front of a Redis, Postgres, MySQL or Kafka running with auth disabled (MySQL: IAM users are `auth_socket` accounts the proxy logs in as, over a shared Unix socket) |
 | — | `localiam gen-certs` | once, to make a CA and keypair for the Kafka proxy's TLS |
 
-The image is published as `ghcr.io/blairham/localiam:<version>` for
+The image is published as `ghcr.io/kindstack-io/localiam:<version>` for
 linux/amd64 and linux/arm64 (`make image` builds one from source). It is
 distroless (uid 65532, no userland); `/bin/sh` in it is a [gated
 shell](internal/shell/README.md) that can read `/proc` and cannot exec.

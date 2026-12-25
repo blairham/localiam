@@ -29,7 +29,7 @@ never disagree about the registration API. The whole image is about 10 MB.
 ## The image
 
 ```
-ghcr.io/blairham/localiam:<version>      linux/amd64, linux/arm64
+ghcr.io/kindstack-io/localiam:<version>      linux/amd64, linux/arm64
 ```
 
 Each release publishes the image tagged with its version (`0.0.0` for the
@@ -81,7 +81,7 @@ spec:
     spec:
       containers:
         - name: localiam
-          image: ghcr.io/blairham/localiam:0.0.0
+          image: ghcr.io/kindstack-io/localiam:0.0.0
           args: [server, "-listen=:8080", -specs=/specs, "-token=$(REGISTER_TOKEN)"]
           env:
             - name: REGISTER_TOKEN
@@ -123,7 +123,7 @@ spec:
         - name: AWS_REGION
           value: us-east-1
     - name: localiam
-      image: ghcr.io/blairham/localiam:0.0.0
+      image: ghcr.io/kindstack-io/localiam:0.0.0
       args: [agent, -service=api, "-role-arn=arn:aws:iam::000000000000:role/api"]
       env:
         - name: LOCALIAM_REGISTER_URL
@@ -154,7 +154,7 @@ spec:
       image: redis:7-alpine
       args: [--port, "6380", --bind, 127.0.0.1]   # loopback only, no auth
     - name: localiam
-      image: ghcr.io/blairham/localiam:0.0.0
+      image: ghcr.io/kindstack-io/localiam:0.0.0
       args: [proxy, "-redis-listen=:6379", "-redis-backend=127.0.0.1:6380",
              -redis-replication-group=my-group]
       env:
@@ -242,7 +242,7 @@ shared:
 ## Helm
 
 Two charts in [`charts/`](../charts), both defaulting to
-`ghcr.io/blairham/localiam:0.0.0`:
+`ghcr.io/kindstack-io/localiam:0.0.0`:
 
 - [`localiam`](../charts/localiam/README.md) installs the server: the
   Deployment, Service, registration-token Secret (generated if you give none),

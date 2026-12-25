@@ -18,7 +18,7 @@ import (
 	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
 	fraws "github.com/twmb/franz-go/pkg/sasl/aws"
 
-	"github.com/blairham/localiam/verify"
+	"github.com/kindstack-io/localiam/verify"
 )
 
 // AWS's own published SigV4 test credentials. Public example values from the

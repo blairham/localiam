@@ -1,4 +1,4 @@
-module github.com/blairham/localiam
+module github.com/kindstack-io/localiam
 
 go 1.27.5
 

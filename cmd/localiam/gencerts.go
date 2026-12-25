@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/blairham/localiam/internal/proxy"
+	"github.com/kindstack-io/localiam/internal/proxy"
 )
 
 // runGenCerts writes a CA and a server keypair.

@@ -12,7 +12,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/blairham/localiam/verify"
+	"github.com/kindstack-io/localiam/verify"
 )
 
 // The fields of an ARN this package reads.

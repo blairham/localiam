@@ -11,6 +11,6 @@ keywords:
   - rds
   - msk
   - testing
-home: https://github.com/blairham/localiam
+home: https://github.com/kindstack-io/localiam
 sources:
-  - https://github.com/blairham/localiam
+  - https://github.com/kindstack-io/localiam

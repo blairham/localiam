@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/blairham/localiam/internal/proxy"
-	"github.com/blairham/localiam/verify"
+	"github.com/kindstack-io/localiam/internal/proxy"
+	"github.com/kindstack-io/localiam/verify"
 )
 
 // saslBroker answers the proxy's SaslHandshake and SaslAuthenticate the way

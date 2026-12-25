@@ -19,8 +19,8 @@ import (
 	"github.com/twmb/franz-go/pkg/sasl"
 	fraws "github.com/twmb/franz-go/pkg/sasl/aws"
 
-	"github.com/blairham/localiam/internal/proxy"
-	"github.com/blairham/localiam/verify"
+	"github.com/kindstack-io/localiam/internal/proxy"
+	"github.com/kindstack-io/localiam/verify"
 )
 
 // These tests run a real Kafka client (franz-go) through the proxy, in front

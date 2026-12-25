@@ -27,8 +27,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/blairham/localiam/internal/proxy"
-	"github.com/blairham/localiam/internal/server"
+	"github.com/kindstack-io/localiam/internal/proxy"
+	"github.com/kindstack-io/localiam/internal/server"
 )
 
 // DefaultTimeout bounds a verification call. It sits on the connection path for

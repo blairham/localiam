@@ -21,7 +21,7 @@ read the generated registration token.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `image.repository` | `ghcr.io/blairham/localiam` | |
+| `image.repository` | `ghcr.io/kindstack-io/localiam` | |
 | `image.tag` | chart `appVersion` (`0.0.0`) | Pin an immutable tag or a digest. |
 | `region` | `us-east-1` | Region tokens must be scoped to. |
 | `registration.token` | generated | Bearer token agents register with. Empty generates one on install and keeps it across upgrades. |

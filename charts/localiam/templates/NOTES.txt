@@ -1,7 +1,7 @@
 localiam server {{ .Chart.AppVersion }} is running as {{ include "localiam.fullname" . }}.
 
 localiam is a TEST TOOL, not an authentication system: never expose it outside
-networks you control. See https://github.com/blairham/localiam/blob/main/SECURITY.md
+networks you control. See https://github.com/kindstack-io/localiam/blob/main/SECURITY.md
 
 Agents register at:
   http://{{ include "localiam.fullname" . }}.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.service.port }}

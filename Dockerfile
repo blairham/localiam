@@ -33,7 +33,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab AS runtime
 LABEL org.opencontainers.image.title="localiam" \
       org.opencontainers.image.description="Local AWS IAM data-plane auth for Redis, Postgres and Kafka — a test tool" \
-      org.opencontainers.image.source="https://github.com/blairham/localiam" \
+      org.opencontainers.image.source="https://github.com/kindstack-io/localiam" \
       org.opencontainers.image.licenses="Apache-2.0"
 ENTRYPOINT ["/usr/local/bin/localiam"]
 CMD ["server"]

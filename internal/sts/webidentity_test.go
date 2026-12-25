@@ -22,8 +22,8 @@ import (
 	jose "github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
 
-	"github.com/blairham/localiam/internal/sts"
-	"github.com/blairham/localiam/verify"
+	"github.com/kindstack-io/localiam/internal/sts"
+	"github.com/kindstack-io/localiam/verify"
 )
 
 // The tokens and the JWKS are go-jose's, not this package's: the verifier is

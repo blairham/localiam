@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/blairham/localiam/verify"
+	"github.com/kindstack-io/localiam/verify"
 )
 
 // capturedCall is a GetCallerIdentity request exactly as a real client put it

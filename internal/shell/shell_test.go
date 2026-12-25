@@ -13,7 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/blairham/localiam/internal/shell"
+	"github.com/kindstack-io/localiam/internal/shell"
 )
 
 // readableRoot gives the tests a directory the policy allows, so that the

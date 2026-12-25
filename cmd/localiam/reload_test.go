@@ -17,9 +17,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/blairham/localiam/internal/server"
-	"github.com/blairham/localiam/internal/sts"
-	"github.com/blairham/localiam/verify"
+	"github.com/kindstack-io/localiam/internal/server"
+	"github.com/kindstack-io/localiam/internal/sts"
+	"github.com/kindstack-io/localiam/verify"
 )
 
 // secretVolume lays files out as a Kubernetes Secret volume does: each name a

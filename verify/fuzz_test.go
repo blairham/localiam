@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/blairham/localiam/verify"
+	"github.com/kindstack-io/localiam/verify"
 )
 
 // The seeds are real token shapes, so the fuzzer starts from inputs that reach

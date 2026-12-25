@@ -16,8 +16,8 @@ import (
 	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
 	"github.com/aws/aws-sdk-go-v2/credentials/endpointcreds"
 
-	"github.com/blairham/localiam/internal/issuer"
-	"github.com/blairham/localiam/verify"
+	"github.com/kindstack-io/localiam/internal/issuer"
+	"github.com/kindstack-io/localiam/verify"
 )
 
 const (

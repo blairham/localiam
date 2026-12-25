@@ -14,8 +14,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awssts "github.com/aws/aws-sdk-go-v2/service/sts"
 
-	"github.com/blairham/localiam/internal/sts"
-	"github.com/blairham/localiam/verify"
+	"github.com/kindstack-io/localiam/internal/sts"
+	"github.com/kindstack-io/localiam/verify"
 )
 
 const (

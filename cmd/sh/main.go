@@ -24,7 +24,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/blairham/localiam/internal/shell"
+	"github.com/kindstack-io/localiam/internal/shell"
 )
 
 func main() {
@@ -66,7 +66,7 @@ func run() int {
 		}
 		fmt.Fprintln(
 			os.Stderr,
-			"  (this shell cannot exec, and reads are bounded; see github.com/blairham/localiam/internal/shell)",
+			"  (this shell cannot exec, and reads are bounded; see github.com/kindstack-io/localiam/internal/shell)",
 		)
 	}
 

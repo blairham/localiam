@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/blairham/localiam/verify"
+	"github.com/kindstack-io/localiam/verify"
 )
 
 const (
