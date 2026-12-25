@@ -38,13 +38,13 @@ jobs:
   # that it answers correctly under concurrent connections.
   ci:
     name: CI
-    uses: blairham/.github/.github/workflows/go-ci.yml@ed30c1599f3dae98165801429893d397069b433c # v0.0.4
+    uses: blairham/.github/.github/workflows/go-ci.yml@2153272b0201b125bdc7e86f60741df1be8a6f6d # v0.0.8
 
   # What changed, on its own, so the jobs below start as soon as the change is
   # classified. `charts` is everything the Helm charts job reads.
   changes:
     name: Changes
-    uses: blairham/.github/.github/workflows/go-changes.yml@ed30c1599f3dae98165801429893d397069b433c # v0.0.4
+    uses: blairham/.github/.github/workflows/go-changes.yml@2153272b0201b125bdc7e86f60741df1be8a6f6d # v0.0.8
     with:
       filters: '{"charts": ["^charts/", "^\\.github/workflows/ci\\.yml$"]}'
 
@@ -54,7 +54,7 @@ jobs:
   image:
     name: Image
     needs: changes
-    uses: blairham/.github/.github/workflows/go-image.yml@ed30c1599f3dae98165801429893d397069b433c # v0.0.4
+    uses: blairham/.github/.github/workflows/go-image.yml@2153272b0201b125bdc7e86f60741df1be8a6f6d # v0.0.8
     with:
       run: ${{ needs.changes.outputs.code == 'true' }}
 
