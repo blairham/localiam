@@ -68,12 +68,20 @@ jobs:
         run: |
           set -euo pipefail
           git fetch --quiet --tags origin main
-          # The range is what this release carries: since the last tag, or —
-          # before the first release-please release — since release-please was
+          # The range is what this release carries: since the last tag, or,
+          # before the first release-please release, since release-please was
           # set up, so the history before it is not held to a rule it predates.
-          tag="$(git describe --tags --abbrev=0 --match 'v*' origin/main)"
+          # A repository with no tag yet, whose setup commit has no parent,
+          # checks the whole of main.
+          tag="$(git describe --tags --abbrev=0 --match 'v*' origin/main 2>/dev/null || true)"
           setup="$(git log --format=%H --diff-filter=A -1 origin/main -- release-please-config.json)"
-          if git merge-base --is-ancestor "$setup" "$tag"; then base="$tag"; else base="$setup^"; fi
+          if [ -n "$tag" ] && git merge-base --is-ancestor "$setup" "$tag"; then
+            range="$tag..origin/main"
+          elif git rev-parse --quiet --verify "$setup^" >/dev/null; then
+            range="$setup^..origin/main"
+          else
+            range="origin/main"
+          fi
 
           # What release-please reads for a commit, ported from its
           # src/commit.ts: when the merged PR's body contains
@@ -121,5 +129,5 @@ jobs:
               echo "::error::Separate messages with a blank line, and do not write the block's opening marker anywhere else in the body: release-please starts at its first occurrence (CONTRIBUTING.md)."
               bad=1
             fi
-          done < <(git log --format='%H%x09%an%x09%s' "$base..origin/main")
+          done < <(git log --format='%H%x09%an%x09%s' "$range")
           exit "$bad"

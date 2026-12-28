@@ -1,7 +1,7 @@
 # Contributor License Agreement
 
 *Individual CLA, v1.0. Adapted from the widely-used Apache Individual
-Contributor License Agreement. It is a template, not legal advice — if
+Contributor License Agreement. It is a template, not legal advice, if
 your circumstances are unusual, or you are contributing on behalf of an
 employer, take advice before signing.*
 

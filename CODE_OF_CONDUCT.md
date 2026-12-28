@@ -17,5 +17,5 @@ if nothing else fits. Reports are handled confidentially.
 
 The maintainer may remove, edit or reject comments, commits, code, issues and
 other contributions that do not follow this code, and may ban contributors
-for behavior they judge harmful — following the enforcement guidelines of the
+for behavior they judge harmful, following the enforcement guidelines of the
 Contributor Covenant.
