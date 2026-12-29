@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -30,8 +31,11 @@ import (
 // What it does not do, it refuses rather than approximates: a statement with a
 // Condition, a Principal or a NotPrincipal fails ParseDocument. A condition
 // evaluated as always true would grant what its author meant to restrict, and
-// as always false would make a Deny with a condition deny nothing; a policy
-// variable (${aws:username}) is matched literally, so it matches nothing.
+// as always false would make a Deny with a condition deny nothing. A policy
+// variable (${aws:username}) in a Resource fails it too under Version
+// 2012-10-17, where IAM substitutes one, for the same reason: matched
+// literally it matches nothing, and a Deny naming one would deny nobody.
+// Under the older versions IAM matches it literally, and so does this.
 
 // Decision is the outcome of evaluating policies for one request.
 type Decision int
@@ -57,10 +61,26 @@ func (d Decision) String() string {
 	}
 }
 
-// Document is an IAM policy document.
+// Document is an IAM policy document. Only ParseDocument's output (or
+// json.Unmarshal's, which runs ParseDocument) is valid input to Evaluate: a
+// Document built by hand is not checked, and a statement with none of its
+// lists set matches every request.
 type Document struct {
 	Version   string
 	Statement []Statement
+}
+
+// UnmarshalJSON reads a policy document as ParseDocument does, refusing what
+// it refuses, so a policy decoded with json.Unmarshal (a session policy from
+// SessionClaims.SessionPolicy, say) is never evaluated without the checks: a
+// plain decode would drop a Condition and keep an Effect of "deny".
+func (d *Document) UnmarshalJSON(raw []byte) error {
+	p, err := ParseDocument(raw)
+	if err != nil {
+		return err
+	}
+	*d = *p
+	return nil
 }
 
 // Statement is one statement of a Document. Exactly one of Action and
@@ -97,49 +117,125 @@ type rawStatement struct {
 }
 
 // stringList is a policy element that is one string or an array of them.
+//
+// null leaves it unset, as if it were not written, so the "exactly one of"
+// checks see it absent; it used to become [""], which passed them, and a
+// Deny with "Action": null denied nothing while "NotAction": null allowed
+// everything. An empty array or an empty string is refused, as AWS refuses
+// both: a list that names nothing is never what its author meant.
 type stringList []string
 
 func (l *stringList) UnmarshalJSON(b []byte) error {
-	if bytes.HasPrefix(bytes.TrimSpace(b), []byte("[")) {
-		var many []string
+	b = bytes.TrimSpace(b)
+	if bytes.Equal(b, []byte("null")) {
+		return nil
+	}
+	var many []string
+	if bytes.HasPrefix(b, []byte("[")) {
 		if err := json.Unmarshal(b, &many); err != nil {
 			return err
 		}
-		*l = many
-		return nil
+	} else {
+		var one string
+		if err := json.Unmarshal(b, &one); err != nil {
+			return err
+		}
+		many = []string{one}
 	}
-	var one string
-	if err := json.Unmarshal(b, &one); err != nil {
-		return err
+	if len(many) == 0 {
+		return errors.New("an empty list")
 	}
-	*l = stringList{one}
+	if slices.Contains(many, "") {
+		return errors.New("an empty string")
+	}
+	*l = many
 	return nil
 }
 
+// UnmarshalJSON reads a Statement element, one statement object or an array
+// of them, each with only the keys IAM defines (statementKeys), none twice.
 func (s *statement) UnmarshalJSON(b []byte) error {
-	if bytes.HasPrefix(bytes.TrimSpace(b), []byte("[")) {
-		var many []rawStatement
-		if err := json.Unmarshal(b, &many); err != nil {
-			return err
-		}
-		*s = many
+	b = bytes.TrimSpace(b)
+	if bytes.Equal(b, []byte("null")) {
 		return nil
 	}
-	var one rawStatement
-	if err := json.Unmarshal(b, &one); err != nil {
-		return err
+	var raws []json.RawMessage
+	if bytes.HasPrefix(b, []byte("[")) {
+		if err := json.Unmarshal(b, &raws); err != nil {
+			return err
+		}
+	} else {
+		raws = []json.RawMessage{b}
 	}
-	*s = statement{one}
+	out := make(statement, 0, len(raws))
+	for i, raw := range raws {
+		if err := checkKeys(raw, statementKeys); err != nil {
+			return fmt.Errorf("statement %d: %w", i, err)
+		}
+		var one rawStatement
+		if err := json.Unmarshal(raw, &one); err != nil {
+			return fmt.Errorf("statement %d: %w", i, err)
+		}
+		out = append(out, one)
+	}
+	*s = out
+	return nil
+}
+
+// The keys a policy document and a statement may hold, spelled as IAM spells
+// them. encoding/json alone would ignore any other key, fold case and let the
+// last of two duplicates win, so "Conditions": {...} parsed as an unconditional
+// Allow and "Condition": {...}, "Condition": null got past the refusal of a
+// Condition; checkKeys refuses all three, as IAM does.
+var (
+	documentKeys  = []string{"Version", "Id", "Statement"}
+	statementKeys = []string{
+		"Sid", "Effect", "Principal", "NotPrincipal", "Action", "NotAction", "Resource", "NotResource", "Condition",
+	}
+)
+
+// checkKeys reports an error unless raw is a JSON object whose keys are all in
+// allowed, exactly as spelled there, and each appears once.
+func checkKeys(raw []byte, allowed []string) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return errors.New("not a JSON object")
+	}
+	seen := make(map[string]bool, len(allowed))
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		key, ok := tok.(string)
+		switch {
+		case !ok:
+			return fmt.Errorf("key %v", tok)
+		case !slices.Contains(allowed, key):
+			return fmt.Errorf("unknown element %q", key)
+		case seen[key]:
+			return fmt.Errorf("element %q appears twice", key)
+		}
+		seen[key] = true
+		var skip json.RawMessage
+		if err := dec.Decode(&skip); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
 // ParseDocument reads an IAM policy document from its JSON. It refuses one it
 // cannot evaluate faithfully (see the comment above Decision) or that AWS
 // would refuse: an Effect other than Allow or Deny, a statement without
-// exactly one of Action/NotAction and one of Resource/NotResource, an unknown
-// Version.
+// exactly one of Action/NotAction and one of Resource/NotResource, an empty
+// list or string in one, an element IAM does not define or one written twice,
+// an unknown Version.
 func ParseDocument(raw []byte) (*Document, error) {
 	var d document
+	if err := checkKeys(raw, documentKeys); err != nil {
+		return nil, fmt.Errorf("policy document: %w", err)
+	}
 	if err := json.Unmarshal(raw, &d); err != nil {
 		return nil, fmt.Errorf("policy document: %w", err)
 	}
@@ -153,7 +249,7 @@ func ParseDocument(raw []byte) (*Document, error) {
 	}
 	out := &Document{Version: d.Version, Statement: make([]Statement, 0, len(d.Statement))}
 	for i, s := range d.Statement {
-		if err := s.check(); err != nil {
+		if err := s.check(d.Version); err != nil {
 			return nil, fmt.Errorf("policy document: statement %d (%q): %w", i, s.Sid, err)
 		}
 		out.Statement = append(out.Statement, Statement{
@@ -164,8 +260,10 @@ func ParseDocument(raw []byte) (*Document, error) {
 	return out, nil
 }
 
-func (s *rawStatement) check() error {
+func (s *rawStatement) check(version string) error {
 	switch {
+	case version == "2012-10-17" && (hasVariable(s.Resource) || hasVariable(s.NotResource)):
+		return errors.New("has a policy variable in its Resource, which this evaluator does not substitute")
 	case s.Effect != "Allow" && s.Effect != "Deny":
 		return fmt.Errorf("effect %q, want Allow or Deny", s.Effect)
 	case (s.Action == nil) == (s.NotAction == nil):
@@ -178,6 +276,16 @@ func (s *rawStatement) check() error {
 		return errors.New("names a Principal: a resource-based policy, which this evaluator does not evaluate")
 	}
 	return nil
+}
+
+// hasVariable reports whether a resource list holds a policy variable, which
+// IAM substitutes under Version 2012-10-17 (and only matches literally under
+// the older versions). Matched literally here it would match nothing, which is
+// safe in an Allow's Resource and nowhere else: a Deny on
+// arn:aws:s3:::b/${aws:username}/* would deny nobody, and a NotResource naming
+// one would exclude nothing.
+func hasVariable(l stringList) bool {
+	return slices.ContainsFunc(l, func(v string) bool { return strings.Contains(v, "${") })
 }
 
 // present reports whether an optional element was written, null counting as
@@ -205,10 +313,15 @@ func Evaluate(action, resource string, docs ...*Document) Decision {
 			if !s.matches(action, resource) {
 				continue
 			}
-			if s.Effect == "Deny" {
+			// Only "Allow" grants. ParseDocument admits no other Effect, but a
+			// Document built otherwise may hold one, and treating anything
+			// that is not "Deny" as an Allow made "deny" grant.
+			switch s.Effect {
+			case "Deny":
 				return ExplicitDeny
+			case "Allow":
+				decision = Allow
 			}
-			decision = Allow
 		}
 	}
 	return decision
@@ -301,22 +414,29 @@ func matchResource(pattern, resource string) bool {
 
 // glob reports whether s matches pattern, in which `*` matches any run of
 // characters (none included) and `?` exactly one character. Every other
-// character is literal: there is no escape, as IAM has none.
+// character is literal: policy variables, and with them the 2012-10-17
+// escapes `${*}`, `${?}` and `${$}`, are refused by ParseDocument where IAM
+// would substitute them, so none reaches here as anything but text.
 //
 // The iterative form, which backtracks only to the last `*`, so a hostile
 // pattern of many stars costs linear-ish time rather than exponential.
+//
+// A `*` in the pattern is tested before the literal case: a value may hold a
+// `*` or `?` of its own (an S3 key may), and taking the pattern's `*` as a
+// literal match for it records no backtrack point, so `b/secret/*` failed to
+// match the key `b/secret/*x` and a Deny on that prefix let it through.
 func glob(pattern, s string) bool {
 	p, v := []rune(pattern), []rune(s)
 	pi, vi := 0, 0
 	star, mark := -1, 0
 	for vi < len(v) {
 		switch {
-		case pi < len(p) && (p[pi] == '?' || p[pi] == v[vi]):
-			pi++
-			vi++
 		case pi < len(p) && p[pi] == '*':
 			star, mark = pi, vi
 			pi++
+		case pi < len(p) && (p[pi] == '?' || p[pi] == v[vi]):
+			pi++
+			vi++
 		case star >= 0:
 			pi = star + 1
 			mark++
