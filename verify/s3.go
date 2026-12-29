@@ -83,7 +83,11 @@ var (
 // (ErrMalformed). A gateway must therefore read Body to io.EOF before it
 // commits anything it read, and treat any other error as the request
 // failing. In the signed chunked modes no byte of a chunk is returned before
-// that chunk's signature verifies.
+// that chunk's signature verifies. When the request declares its length
+// (Content-Length, or x-amz-decoded-content-length in the aws-chunked modes),
+// the read that returns the last declared byte reads the body to its end
+// first and returns the verdict with that byte, so a gateway that reads
+// exactly the declared length (io.ReadFull, io.CopyN) still gets it.
 //
 // Trailer holds the trailing headers of an aws-chunked body (the
 // x-amz-checksum-* values), filled once Body has returned io.EOF.

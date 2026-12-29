@@ -135,7 +135,9 @@ func FuzzS3ChunkedBody(f *testing.F) {
 		f.Add(uint8(i), b.body)
 		f.Add(uint8(i), b.body[:len(b.body)/2])
 		f.Add(uint8(i), []byte("0\r\n\r\n"))
-		f.Add(uint8(i), []byte("ffffffffffffffff;chunk-signature=00\r\n"))
+		// One byte past maxSignedChunk: ffffffffffffffff overflowed ParseInt
+		// and never reached the limit.
+		f.Add(uint8(i), []byte("1000001;chunk-signature=00\r\n"))
 	}
 	f.Fuzz(func(t *testing.T, which uint8, body []byte) {
 		base := bases[int(which)%len(bases)]

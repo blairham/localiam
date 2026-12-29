@@ -82,7 +82,11 @@ ways, each of which breaks a verifier written for the rest:
   binds the body only once the body is read, so that check moves to the end of
   `S3Result.Body`, which returns the decoded payload and, instead of `io.EOF`,
   the error that invalidates the request. A gateway reads it to `io.EOF` before
-  committing anything.
+  committing anything. When the request declares its length (`Content-Length`,
+  or `x-amz-decoded-content-length` for aws-chunked), the read that returns the
+  last declared byte first reads the body to its end and returns the verdict
+  with that byte, so a gateway that reads exactly the declared length
+  (`io.ReadFull`, `io.CopyN`) still gets it.
 - **aws-chunked bodies carry their own signatures.** In
   `STREAMING-AWS4-HMAC-SHA256-PAYLOAD[-TRAILER]` each chunk's signature chains
   from the previous one, the first from the request's; no byte of a chunk is
