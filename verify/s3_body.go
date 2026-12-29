@@ -97,19 +97,22 @@ func (res *S3Result) attachBody(r *http.Request, chain *chunkChain) error {
 		if err := res.chunked(r, b, chain); err != nil {
 			return err
 		}
-	case res.PayloadHash != PayloadUnsigned:
-		b.sha = sha256.New()
-		b.wantSHA = strings.ToLower(res.PayloadHash)
+	default:
+		if res.PayloadHash != PayloadUnsigned {
+			b.sha = sha256.New()
+			b.wantSHA = strings.ToLower(res.PayloadHash)
+		}
+		// The declared length, so the body knows its last byte when it
+		// reads it and can give its verdict with it (see Read).
+		if r.ContentLength >= 0 {
+			b.want = r.ContentLength
+		}
 	}
 
 	if v := r.Header.Get("Content-Md5"); v != "" {
 		b.sums = append(b.sums, &checksum{name: "content-md5", h: md5.New(), want: v}) //nolint:gosec // see import
 	}
-	// An x-amz-checksum-* header is the body's checksum only on a PUT that
-	// carries a body (PutObject, UploadPart). On CompleteMultipartUpload it
-	// is the whole object's, and a copy has no body to check. In the trailer
-	// modes the checksum is the trailer's.
-	if !b.trailerSums && r.Method == http.MethodPut && r.Header.Get("X-Amz-Copy-Source") == "" {
+	if !b.trailerSums && checksumsDescribeBody(r) {
 		for name, h := range checksumHeaders {
 			if v := r.Header.Get(name); v != "" {
 				b.sums = append(b.sums, &checksum{name: name, h: h(), want: v})
@@ -118,6 +121,26 @@ func (res *S3Result) attachBody(r *http.Request, chain *chunkChain) error {
 	}
 	res.Body = b
 	return nil
+}
+
+// checksumsDescribeBody reports whether r's x-amz-checksum-* headers are the
+// checksums of its body, as S3 checks them: on every request that carries a
+// body (PutObject and UploadPart, but also DeleteObjects, PutObjectTagging
+// and the other POSTs and PUTs of a document), except CompleteMultipartUpload,
+// where they are the whole object's, and a copy, whose body is not the
+// object's. In the trailer modes the checksum is the trailer's (attachBody).
+// They were checked only on PUT, so a DeleteObjects whose body did not match
+// its checksum header was accepted (#136).
+func checksumsDescribeBody(r *http.Request) bool {
+	switch {
+	case r.Method == http.MethodGet, r.Method == http.MethodHead:
+		return false
+	case r.Header.Get("X-Amz-Copy-Source") != "":
+		return false
+	case r.Method == http.MethodPost && r.URL.Query().Has("uploadId"):
+		return false
+	}
+	return true
 }
 
 // chunked makes b decode an aws-chunked body, checked against its declared
@@ -215,6 +238,12 @@ func (b *s3Body) Read(p []byte) (int, error) {
 			b.err = fmt.Errorf("%w: more than the %d bytes declared", ErrIncompleteBody, b.want)
 			return 0, b.err
 		}
+		if err == nil && b.n == b.want {
+			if err = b.drain(); !errors.Is(err, io.EOF) {
+				b.err = err
+				return 0, err
+			}
+		}
 	}
 	switch {
 	case errors.Is(err, io.EOF):
@@ -227,6 +256,31 @@ func (b *s3Body) Read(p []byte) (int, error) {
 		b.err = err
 	}
 	return n, err
+}
+
+// drain reads the source past the last declared byte, to its end, so the
+// read that returns that byte returns the verdict with it: io.EOF, or the
+// error finish gives. A reader that stops at exactly the declared length
+// (io.ReadFull, io.CopyN, a LimitReader) never asks for the end, and the
+// verdict was only ever returned in place of io.EOF, so over HTTP/2, whose
+// body returns its last bytes without io.EOF, a tampered hex-SHA body read
+// that way was accepted, and in the aws-chunked modes the final chunk, the
+// trailer and its signature and checksums were never read (#122).
+//
+// Anything more than the declared length is ErrIncompleteBody. A source that
+// keeps returning nothing and no error is io.ErrNoProgress, as bufio has it.
+func (b *s3Body) drain() error {
+	var one [1]byte
+	for range 100 {
+		n, err := b.src.Read(one[:])
+		switch {
+		case n > 0:
+			return fmt.Errorf("%w: more than the %d bytes declared", ErrIncompleteBody, b.want)
+		case err != nil:
+			return err
+		}
+	}
+	return io.ErrNoProgress
 }
 
 // finish judges the whole body once it has ended.
