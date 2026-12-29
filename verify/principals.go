@@ -126,24 +126,35 @@ func (s *Store) SetSessionKey(k *SessionKey) {
 // role is deleted. So removing a service's principal (an association deleted)
 // refuses its sessions at once, rather than at their expiry.
 func (s *Store) Resolve(accessKeyID, sessionToken string) (Principal, error) {
+	p, _, err := s.resolve(accessKeyID, sessionToken)
+	return p, err
+}
+
+// resolve is Resolve, also returning the claims of the session it resolved,
+// nil for a held key. They come from the one verification of the token, with
+// the one session key read: reading the key again for the claims afterwards
+// raced SetSessionKey, and a swap between the two reads verified the request
+// with no claims, which a gateway reads as "not a session" (#134).
+func (s *Store) resolve(accessKeyID, sessionToken string) (Principal, *SessionClaims, error) {
 	if p, ok := s.Lookup(accessKeyID); ok {
-		return p, nil
+		return p, nil, nil
 	}
 	s.mu.RLock()
 	k := s.sessions
 	s.mu.RUnlock()
 	if k == nil || sessionToken == "" {
-		return Principal{}, fmt.Errorf("%w: %s", ErrUnknownKey, accessKeyID)
+		return Principal{}, nil, fmt.Errorf("%w: %s", ErrUnknownKey, accessKeyID)
 	}
-	p, err := k.Principal(accessKeyID, sessionToken)
+	c, err := k.Claims(accessKeyID, sessionToken)
 	if err != nil {
-		return Principal{}, fmt.Errorf("%w: %s: %w", ErrUnknownKey, accessKeyID, err)
+		return Principal{}, nil, fmt.Errorf("%w: %s: %w", ErrUnknownKey, accessKeyID, err)
 	}
+	p := c.principal(k, sessionToken)
 	if !s.holdsService(p.Service) {
-		return Principal{}, fmt.Errorf("%w: %s: its session's service %q is not held", ErrUnknownKey, accessKeyID,
-			p.Service)
+		return Principal{}, nil, fmt.Errorf("%w: %s: its session's service %q is not held", ErrUnknownKey,
+			accessKeyID, p.Service)
 	}
-	return p, nil
+	return p, c, nil
 }
 
 // holdsService reports whether a held principal, keyless ones included, is of

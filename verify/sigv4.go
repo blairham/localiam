@@ -37,7 +37,7 @@ import (
 	"fmt"
 	"math"
 	"net/url"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -397,16 +397,31 @@ func sign(p Presigned, cred credential, secretKey string, signedAt time.Time) st
 // Go's url.Values.Encode is NOT usable here — it escapes a space as '+' where
 // SigV4 requires "%20", and it would silently produce a valid-looking signature
 // that AWS disagrees with.
+//
+// The pairs are sorted as pairs, not as "key=value" strings: those sort a key
+// that is a prefix of another after it whenever the longer key's next byte is
+// below '=' ('-', '.', a digit, '%'), so S3's SelectObjectContent
+// (?select&select-type=2) failed to verify (#123).
 func canonicalQuery(q url.Values) string {
-	pairs := make([]string, 0, len(q))
+	type pair struct{ k, v string }
+	pairs := make([]pair, 0, len(q))
 	for k, vs := range q {
 		ek := rfc3986Escape(k)
 		for _, v := range vs {
-			pairs = append(pairs, ek+"="+rfc3986Escape(v))
+			pairs = append(pairs, pair{ek, rfc3986Escape(v)})
 		}
 	}
-	sort.Strings(pairs)
-	return strings.Join(pairs, "&")
+	slices.SortFunc(pairs, func(a, b pair) int {
+		if c := strings.Compare(a.k, b.k); c != 0 {
+			return c
+		}
+		return strings.Compare(a.v, b.v)
+	})
+	out := make([]string, len(pairs))
+	for i, p := range pairs {
+		out[i] = p.k + "=" + p.v
+	}
+	return strings.Join(out, "&")
 }
 
 // rfc3986Escape percent-encodes everything outside the RFC3986 unreserved set,

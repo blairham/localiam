@@ -93,8 +93,11 @@ func parsePresignedAuth(r *http.Request, exp RequestExpectation) (presignedAuth,
 	if err := checkScope(cred, exp); err != nil {
 		return presignedAuth{}, err
 	}
-	signed := strings.Split(q.Get(paramSignedHeaders), ";")
-	if !contains(signed, "host") {
+	signed, err := parseSignedHeaders(q.Get(paramSignedHeaders))
+	if err != nil {
+		return presignedAuth{}, fmt.Errorf("%w: %w", ErrMalformed, err)
+	}
+	if !signedHas(signed, "host") {
 		return presignedAuth{}, fmt.Errorf("%w: %s %q does not sign host", ErrMalformed, paramSignedHeaders,
 			q.Get(paramSignedHeaders))
 	}

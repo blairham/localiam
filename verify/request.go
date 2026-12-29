@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -159,14 +160,51 @@ func parseAuthorization(h string) (authorization, error) {
 		return authorization{}, fmt.Errorf("%w: %w", ErrIncompleteSignature, err)
 	}
 	a.cred = cred
-	a.signedHeaders = strings.Split(signed, ";")
+	if a.signedHeaders, err = parseSignedHeaders(signed); err != nil {
+		return authorization{}, fmt.Errorf("%w: %w", ErrIncompleteSignature, err)
+	}
 	// SigV4 requires the host and the date to be signed: without them a
 	// signature could be replayed against another endpoint or at another time.
-	if !contains(a.signedHeaders, "host") || !contains(a.signedHeaders, "x-amz-date") {
+	if !signedHas(a.signedHeaders, "host") || !signedHas(a.signedHeaders, "x-amz-date") {
 		return authorization{}, fmt.Errorf("%w: host and x-amz-date must be signed, got %q",
 			ErrIncompleteSignature, signed)
 	}
 	return a, nil
+}
+
+// maxSignedHeaders bounds a SignedHeaders list. S3 requires every x-amz-*
+// header signed, user metadata included, but its 2 KiB metadata limit keeps a
+// real request far below this.
+const maxSignedHeaders = 128
+
+// parseSignedHeaders reads a SignedHeaders list, which SigV4 writes in
+// ascending order, lowercase. It refuses one that is not strictly ascending,
+// which refuses a repeated name: nothing else stopped a request naming one
+// header thousands of times, each copying its value into the canonical
+// request before the signature was compared, so a request of 110 KB holding
+// only a key id allocated 1.5 GiB (#119). The order also lets signedHas use a
+// binary search.
+func parseSignedHeaders(raw string) ([]string, error) {
+	names := strings.Split(raw, ";")
+	if len(names) > maxSignedHeaders {
+		return nil, fmt.Errorf("SignedHeaders names %d headers, more than %d", len(names), maxSignedHeaders)
+	}
+	for i, n := range names {
+		switch {
+		case n == "":
+			return nil, fmt.Errorf("SignedHeaders %q has an empty name", raw)
+		case i > 0 && names[i-1] >= n:
+			return nil, fmt.Errorf("SignedHeaders %q is not in ascending order, each name once", raw)
+		}
+	}
+	return names, nil
+}
+
+// signedHas reports whether a SignedHeaders list, as parseSignedHeaders
+// returns it, names name.
+func signedHas(signed []string, name string) bool {
+	_, found := slices.BinarySearch(signed, name)
+	return found
 }
 
 func contains(ss []string, s string) bool {
