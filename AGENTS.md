@@ -10,7 +10,7 @@ Guidance for AI coding agents (Claude Code, Cursor, Copilot, Codex, OpenCode, �
 - Go 1.27
 - Repo: `github.com/blairham/localiam` (public). **Shared baseline:** CI, release and the synced config files come from [blairham/.github](https://github.com/blairham/.github). `.github/workflows/ci.yml` calls its `go-ci.yml` (`CI / Pre-commit`, `CI / Detect changed files`, `CI / Build and test (ubuntu-latest)`, and `CI / Fuzz` on main and weekly) and `go-image.yml` (`Image / Build image`); the **Helm charts** job stays here, `needs: changes` (a `go-changes.yml` call at the same pin, so it need not wait for all of go-ci), its steps gated on that call's `charts` filter (`charts/` or `ci.yml` changed). Merging release-please's pull request runs `release.yml` (see **Releases** below), which calls `go-release.yml`: GoReleaser publishes the binaries and `ghcr.io/blairham/localiam`, signed and with provenance, with the tag's `CHANGELOG.md` section as the notes (the release fails without one; `gh workflow run release.yml -f dry-run=true` is a snapshot that publishes nothing). `.golangci.yml`, `.editorconfig`, `.pre-commit-config.yaml`, `.yamllint.yml`, `.gitleaks.toml`, `.github/dependabot.yml`, `.github/CODEOWNERS`, `scorecard.yml` and `codeql.yml` are rendered by `make sync REPO=localiam DIR=<checkout>` there: change them in blairham/.github (the gitleaks allowlist is its approved override in `overrides/localiam.yml`), not here, or the weekly drift check reports it.
 - **Releases are release-please's.** Every pull request title is a Conventional Commit (`feat:` minor, `fix:` patch, `feat!:` breaking, a minor bump before 1.0; `docs:`/`ci:`/`build:`/`refactor:`/`test:`/`chore:`/`style:` for nothing a user can see). The required `PR title` check (`pr-title.yml`) fails anything else, and the squash-merged title is the changelog entry and the version bump. `release-please.yml` keeps one release PR open with the next version and its `CHANGELOG.md` section; **merging it is the release**: it tags and calls `release.yml`, which checks the tag against `.release-please-manifest.json`. Never tag by hand (a pushed tag releases nothing), and never edit the manifest or write a `CHANGELOG.md` section by hand. It runs on a GitHub App's token (`RELEASE_APP_CLIENT_ID` variable, `RELEASE_APP_PRIVATE_KEY` secret), since a PR opened with `GITHUB_TOKEN` never triggers the required checks. `workflow_dispatch` on `release.yml` redoes a release for an existing tag. Fixing a bad title after merge: CONTRIBUTING.md.
-- **Consumed as a CONTAINER, not a module.** Nothing imports localiam; services run it as an agent sidecar, a proxy sidecar beside a store, and one central server. So the release that matters is the image, not a module tag.
+- **Consumed mostly as a CONTAINER.** Services run it as an agent sidecar, a proxy sidecar beside a store, and one central server, so for them the release that matters is the image. The exception is an S3 gateway that imports `verify` (S3 request verification) and `policy` (IAM policy documents) as a Go module, so their exported API is a compatibility surface too: a breaking change there is a `feat!:`.
 
 The problem it solves: local environments run plaintext, so an IAM auth path is first exercised against real AWS. The classic failure is a service that mints one ElastiCache token at startup and never refreshes it: the first Redis reconnect past the 15-minute TTL re-auths with an expired token, gets `WRONGPASS`, and the pod stays broken for the rest of its life. An in-cluster broker that accepts any token cannot reproduce that. This one can.
 
@@ -31,7 +31,7 @@ go test ./verify/ -run Expired -v
 pre-commit install             # once per checkout
 
 # run the two halves locally
-./dist/localiam server -listen :8080 -specs ./internal/policy/testdata -token dev
+./dist/localiam server -listen :8080 -specs ./policy/testdata -token dev
 ./dist/localiam agent -service api -role-arn arn:aws:iam::000000000000:role/api \
     -listen 127.0.0.1:1338 -register http://localhost:8080 -register-token dev
 ```
@@ -48,14 +48,19 @@ verify/                    PUBLIC — the verifier: identity, expiry, scope, sig
   request_test.go          CROSS-CHECK — STS calls captured from the aws CLI, boto3 and the Go SDK
   presigned_call_test.go   CROSS-CHECK — EKS tokens from `aws eks get-token` and the Go SDK presigner
   principals.go            access key -> secret/ARN/service store, with credential expiry + Sweep
-  session.go               session principals: credentials a signed session token carries (SeaweedFS's STS format)
+  session.go               session principals: credentials a signed session token carries (SeaweedFS's STS format), and its claims
+  s3.go                    S3Request / S3Presigned: S3's canonical request (payload modes, path encoded once)
+  s3_body.go               S3Result.Body: aws-chunked decoding, chunk and trailer signatures, body hash and checksums
+  s3_test.go               CROSS-CHECK — the Go SDK's S3 client and presigner, minio-go, AWS's chunked example
   stores.go                the four token shapes: ElastiCache, RDS, and BOTH MSK mechanisms
   stores_test.go           CROSS-CHECK tests — vectors minted by third-party implementations
   shapes_test.go           the REAL rds signer, and both path-separator forms
   negative_test.go         rejection tests — expired, tampered, wrong host/user/scope, malformed
+policy/                    PUBLIC — per-service spec YAML (podIdentity.permissions), and IAM policy documents
+  policy.go                the spec reader the proxies and server authorize by
+  document.go              IAM policy document evaluation: Allow/Deny, wildcards, session-policy intersection
 internal/                  everything else; promoting out of internal is non-breaking, demoting is not
   issuer/                  the per-pod sidecar: the EKS Pod Identity agent contract
-  policy/                  reads podIdentity.permissions from a per-service spec YAML
   proxy/                   auth termination in front of a store (resp, redis, postgres, mysql, kafka)
   server/                  the central half: credential registration + verify/authorize API
   sts/                     the STS stand-in (`server -sts-listen`): GetCallerIdentity over the same store; GetAccessKeyInfo; AssumeRole, GetSessionToken and AssumeRoleWithWebIdentity (OIDC tokens checked against the trust file's JWKS) issue sessions signed with the session key, by a trust file
@@ -71,8 +76,10 @@ docs/design/               per-subsystem living docs
 docs/rfcs/                 decisions
 ```
 
-The only public package is `verify`. The container is the product, and the
-policy contract is the spec YAML, not a Go API.
+The public packages are `verify` and `policy`. The container is the product
+for the services, whose policy contract is the spec YAML; the S3 gateway's is
+the Go API of the two. IAM policy documents are evaluated in `policy` and
+nowhere else: an authorization check lives once.
 
 ## Code Conventions
 
@@ -174,6 +181,8 @@ Test-only, and deliberately so — the verifier itself has no non-stdlib imports
 
 - `github.com/aws/aws-sdk-go-v2` — the presigner, the **RDS signer** (`feature/rds/auth`, the function pgx-based services call) and the **container credentials provider** (`credentials/endpointcreds`, the one a Pod Identity pod uses), all for cross-check vectors.
 - `github.com/aws/aws-sdk-go-v2/service/sts` — the real STS client, driving the STS stand-in end to end, request signing and XML parsing both (`internal/sts/sts_test.go`).
+- `github.com/aws/aws-sdk-go-v2/service/s3` — the real S3 client and presigner, signing `PutObject` in each payload mode it uses and presigned URLs against an httptest server (`verify/s3_test.go`).
+- `github.com/minio/minio-go/v7` — its client and streaming signer, for the signed aws-chunked modes (`STREAMING-AWS4-HMAC-SHA256-PAYLOAD[-TRAILER]`), which the AWS SDK for Go never signs.
 - `github.com/twmb/franz-go` — `sasl/aws`, to mint `AWS_MSK_IAM` cross-check vectors.
 - `github.com/go-sql-driver/mysql` — the real MySQL client, driving the MySQL proxy through the auth switch to `mysql_clear_password` (`mysql_test.go`). `TestMySQLAgainstARealServer` runs it against a real `mysql:8.4` only when `LOCALIAM_MYSQL_E2E_SOCKET` is set, from a container running as mysqld's `mysql` user; its doc comment has the `docker run`s.
 - `github.com/go-jose/go-jose/v4` — mints the OIDC tokens and the JWKS `AssumeRoleWithWebIdentity` is tested with (`internal/sts/webidentity_test.go`), so the token verifier is checked against another implementation's signatures and key encoding.

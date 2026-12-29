@@ -16,9 +16,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/blairham/localiam/internal/policy"
 	"github.com/blairham/localiam/internal/server"
 	"github.com/blairham/localiam/internal/sts"
+	"github.com/blairham/localiam/policy"
 	"github.com/blairham/localiam/verify"
 )
 

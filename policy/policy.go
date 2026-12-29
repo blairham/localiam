@@ -1,9 +1,19 @@
 // SPDX-FileCopyrightText: 2026 Blair Hamilton
 // SPDX-License-Identifier: Apache-2.0
 
-// Package policy reads a service's AWS permissions from a per-service spec —
-// one YAML file per service with a `podIdentity.permissions` block — so a cluster
-// enforces exactly what the deployed service is allowed to do.
+// Package policy answers what a principal may do, two ways.
+//
+// The first, in this file, reads a service's AWS permissions from a
+// per-service spec — one YAML file per service with a
+// `podIdentity.permissions` block — so a cluster enforces exactly what the
+// deployed service is allowed to do. The data-plane proxies authorize by it.
+//
+// The second, in document.go, evaluates IAM policy documents (Allow and Deny,
+// Action and Resource with wildcards, explicit deny first, a session policy
+// intersecting the base policy as STS does), for an S3 gateway authorizing a
+// session by the policies its token names. It is public so that gateway
+// imports this one evaluator rather than writing a second: an authorization
+// check is security-critical code, and two copies drift apart.
 //
 // # Why a spec rather than a policy document
 //
@@ -15,10 +25,12 @@
 //
 // # Scope
 //
-// This is deliberately NOT a general IAM engine — no conditions, no policy
-// documents, no deny precedence. It answers only the questions the three
-// data planes actually ask, because those are the only ones an adapter can act
-// on. See docs/architecture/iam-auth.md § Policy.
+// The spec reader is deliberately NOT a general IAM engine — no conditions,
+// no deny precedence. It answers only the questions the three data planes
+// actually ask, because those are the only ones an adapter can act on. See
+// docs/architecture/iam-auth.md § Policy. The document evaluator is no general
+// engine either: it refuses a document with a Condition rather than guess at
+// one (see ParseDocument).
 package policy
 
 import (

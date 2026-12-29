@@ -39,6 +39,7 @@ on a laptop — `TestAnExpiredTokenIsRejected` is that bug, executable.
 | Kafka (.NET) | SASL/**OAUTHBEARER**, base64url presigned URL | `verify.MSKOAuthBearer` |
 | Kafka (Go) | SASL/**AWS_MSK_IAM**, JSON envelope | `verify.MSKAWSMSKIAM` |
 | STS | `GetCallerIdentity`, header-signed or presigned (EKS tokens, with `x-k8s-aws-id`), over the same principals (`server -sts-listen`); `GetAccessKeyInfo`; `AssumeRole`, `GetSessionToken` and `AssumeRoleWithWebIdentity` (IRSA) with `-session-key-file`, by `-trust-file` | `verify.APICall`, `verify.PresignedCall` |
+| S3 (as a Go module) | Header-signed requests in every payload mode (hex SHA-256, `UNSIGNED-PAYLOAD`, the signed and unsigned aws-chunked modes with trailing checksums) and presigned URLs, with the session's claims for authorizing by its IAM policy documents | `verify.S3Request`, `verify.S3Presigned`, `policy.Authorize` |
 
 > **Real clients use both Kafka mechanisms.** Go services (franz-go
 > `ManagedStreamingIAM`) speak `AWS_MSK_IAM`; .NET services (Confluent.Kafka,

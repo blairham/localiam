@@ -100,14 +100,96 @@ func (k *SessionKey) SessionCredentials(sid string) (accessKeyID, secretKey stri
 	return "ASIA" + hex.EncodeToString(sum[:8]), base64.StdEncoding.EncodeToString(mac.Sum(nil))
 }
 
-// sessionClaims are the claims localiam reads.
+// sessionClaims are the token's claims as they are written: SeaweedFS's
+// (role, principal, pol and spol are what its S3 gateway authorizes with) and
+// localiam's svc.
 type sessionClaims struct {
-	Issuer      string `json:"iss"`
-	SessionID   string `json:"sid"`
-	Role        string `json:"role"`
-	SessionName string `json:"snam"`
-	Service     string `json:"svc"`
-	Expires     int64  `json:"exp"`
+	Issuer        string   `json:"iss"`
+	Subject       string   `json:"sub"`
+	SessionID     string   `json:"sid"`
+	Role          string   `json:"role"`
+	SessionName   string   `json:"snam"`
+	Principal     string   `json:"principal"`
+	Assumed       string   `json:"assumed"`
+	Service       string   `json:"svc"`
+	SessionPolicy string   `json:"spol"`
+	Policies      []string `json:"pol"`
+	Expires       int64    `json:"exp"`
+	IssuedAt      int64    `json:"iat"`
+}
+
+// SessionClaims are what a verified session token says about its session,
+// for a caller to authorize it by.
+//
+//   - Role is the role ARN the session is of (role), and Principal the
+//     assumed-role ARN it acts as (principal), when the issuer wrote one.
+//   - Policies are the names of the policies the session is granted (pol),
+//     which the caller resolves to documents; SessionPolicy is the session
+//     policy (spol), an IAM policy document as JSON, empty when the session
+//     carries none. With one, a request must be allowed by both, as STS
+//     intersects a session policy with the role's (policy.Authorize).
+//   - Service is the localiam service the session belongs to (svc).
+//
+// Field order is fieldalignment's.
+type SessionClaims struct {
+	Expires       time.Time
+	IssuedAt      time.Time
+	Issuer        string
+	Subject       string
+	SessionID     string
+	Role          string
+	SessionName   string
+	Principal     string
+	Assumed       string
+	Service       string
+	SessionPolicy string
+	Policies      []string
+}
+
+// Claims verifies a session token, signed with the key, naming the issuer and
+// belonging to accessKeyID, and returns its claims. Expiry is not checked
+// here, so a caller can tell a lapsed session from a forged one: Principal's
+// Expiration is Expires.
+func (k *SessionKey) Claims(accessKeyID, token string) (*SessionClaims, error) {
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		return nil, errSessionMalformed
+	}
+	var header struct {
+		Alg string `json:"alg"`
+	}
+	if err := decodeSegment(parts[0], &header); err != nil || header.Alg != "HS256" {
+		return nil, errSessionMalformed
+	}
+	sig, err := base64.RawURLEncoding.DecodeString(parts[2])
+	if err != nil {
+		return nil, errSessionMalformed
+	}
+	mac := hmac.New(sha256.New, k.Key)
+	mac.Write([]byte(parts[0] + "." + parts[1]))
+	if !hmac.Equal(sig, mac.Sum(nil)) {
+		return nil, errSessionSignature
+	}
+	var c sessionClaims
+	if err := decodeSegment(parts[1], &c); err != nil || c.SessionID == "" || c.Role == "" || c.Expires == 0 {
+		return nil, errSessionMalformed
+	}
+	if c.Issuer != k.Issuer {
+		return nil, errSessionIssuer
+	}
+	ak, _ := k.SessionCredentials(c.SessionID)
+	if !hmac.Equal([]byte(ak), []byte(accessKeyID)) {
+		return nil, errSessionKey
+	}
+	out := &SessionClaims{
+		Issuer: c.Issuer, Subject: c.Subject, SessionID: c.SessionID, Role: c.Role, SessionName: c.SessionName,
+		Principal: c.Principal, Assumed: c.Assumed, Service: c.Service, SessionPolicy: c.SessionPolicy,
+		Policies: c.Policies, Expires: time.Unix(c.Expires, 0).UTC(),
+	}
+	if c.IssuedAt != 0 {
+		out.IssuedAt = time.Unix(c.IssuedAt, 0).UTC()
+	}
+	return out, nil
 }
 
 // Principal is the credential a session token stands for, when it is signed
@@ -115,36 +197,16 @@ type sessionClaims struct {
 // is the token's: Verify and APICall refuse it past that, as a lapsed
 // credential.
 func (k *SessionKey) Principal(accessKeyID, token string) (Principal, error) {
-	parts := strings.Split(token, ".")
-	if len(parts) != 3 {
-		return Principal{}, errSessionMalformed
-	}
-	var header struct {
-		Alg string `json:"alg"`
-	}
-	if err := decodeSegment(parts[0], &header); err != nil || header.Alg != "HS256" {
-		return Principal{}, errSessionMalformed
-	}
-	sig, err := base64.RawURLEncoding.DecodeString(parts[2])
+	c, err := k.Claims(accessKeyID, token)
 	if err != nil {
-		return Principal{}, errSessionMalformed
+		return Principal{}, err
 	}
-	mac := hmac.New(sha256.New, k.Key)
-	mac.Write([]byte(parts[0] + "." + parts[1]))
-	if !hmac.Equal(sig, mac.Sum(nil)) {
-		return Principal{}, errSessionSignature
-	}
-	var c sessionClaims
-	if err := decodeSegment(parts[1], &c); err != nil || c.SessionID == "" || c.Role == "" || c.Expires == 0 {
-		return Principal{}, errSessionMalformed
-	}
-	if c.Issuer != k.Issuer {
-		return Principal{}, errSessionIssuer
-	}
+	return c.principal(k, token), nil
+}
+
+// principal is the credential the claims stand for under k.
+func (c *SessionClaims) principal(k *SessionKey, token string) Principal {
 	ak, secret := k.SessionCredentials(c.SessionID)
-	if !hmac.Equal([]byte(ak), []byte(accessKeyID)) {
-		return Principal{}, errSessionKey
-	}
 	return Principal{
 		AccessKeyID:  ak,
 		SecretKey:    secret,
@@ -152,8 +214,8 @@ func (k *SessionKey) Principal(accessKeyID, token string) (Principal, error) {
 		ARN:          c.Role,
 		Service:      c.Service,
 		SessionName:  c.SessionName,
-		Expiration:   time.Unix(c.Expires, 0).UTC(),
-	}, nil
+		Expiration:   c.Expires,
+	}
 }
 
 // decodeSegment decodes one base64url JSON segment of a JWT.
