@@ -28,37 +28,74 @@ const defaultPresignedExpires = "900"
 // window from the query. A request with no X-Amz-Algorithm in its query is
 // ErrMissingAuth, so a caller can try it after APICall. The payload hash is
 // the empty body's, which is what both real minters sign (the cross-check
-// vectors); S3's UNSIGNED-PAYLOAD is not accepted until a client is measured
-// sending it here.
+// vectors). S3's presigned URLs are S3Presigned's: their payload, path
+// encoding and lifetime rules all differ.
 func PresignedCall(r *http.Request, exp RequestExpectation, store *Store, now time.Time) (Result, error) {
-	q := r.URL.Query()
+	p, err := parsePresignedAuth(r, exp)
+	if err != nil {
+		return Result{}, err
+	}
+	signedAt, expiresAt, err := validateWindow(presignedWindow(p.query), p.cred, now)
+	if err != nil {
+		return Result{}, err
+	}
+	principal, err := presignedPrincipal(p.cred, p.query.Get(paramSecurityToken), store, now)
+	if err != nil {
+		return Result{}, err
+	}
+	canonical, err := presignedCanonical(r, p.unsigned, p.signed)
+	if err != nil {
+		return Result{}, err
+	}
+	if !hmac.Equal([]byte(signString(canonical, p.cred, principal.SecretKey, signedAt)), []byte(p.signature)) {
+		return Result{}, ErrBadSignature
+	}
+	return Result{
+		AccessKeyID: p.cred.AccessKeyID,
+		Principal:   principal.ARN,
+		Service:     principal.Service,
+		IssuedAt:    signedAt,
+		ExpiresAt:   expiresAt,
+	}, nil
+}
+
+// presignedAuth is what every presigned request carries in its query: the
+// credential, the signed headers, the signature, and the query without it,
+// which is what was signed.
+type presignedAuth struct {
+	query     url.Values
+	unsigned  url.Values
+	cred      credential
+	signature string
+	signed    []string
+}
+
+// parsePresignedAuth reads a presigned request's query and checks what every
+// service checks alike: the algorithm, the credential's scope against exp,
+// and that host is signed. ErrMissingAuth when the query is not presigned.
+func parsePresignedAuth(r *http.Request, exp RequestExpectation) (presignedAuth, error) {
+	// ParseQuery keeps the pairs it could parse, so a request that is not
+	// presigned is told so even when its query is malformed too.
+	q, qerr := url.ParseQuery(r.URL.RawQuery)
 	if q.Get(paramAlgorithm) == "" {
-		return Result{}, ErrMissingAuth
+		return presignedAuth{}, ErrMissingAuth
+	}
+	if qerr != nil {
+		return presignedAuth{}, fmt.Errorf("%w: query: %w", ErrMalformed, qerr)
 	}
 	if got := q.Get(paramAlgorithm); got != Algorithm {
-		return Result{}, fmt.Errorf("%w: algorithm %q", ErrMalformed, got)
+		return presignedAuth{}, fmt.Errorf("%w: algorithm %q", ErrMalformed, got)
 	}
 	cred, err := parseCredential(q.Get(paramCredential))
 	if err != nil {
-		return Result{}, err
+		return presignedAuth{}, err
 	}
-	if cred.Service != exp.Service || (exp.Region != "" && cred.Region != exp.Region) {
-		return Result{}, fmt.Errorf("%w: %s/%s, want %s/%s",
-			ErrWrongScope, cred.Region, cred.Service, exp.Region, exp.Service)
+	if err := checkScope(cred, exp); err != nil {
+		return presignedAuth{}, err
 	}
-	signedAt, expiresAt, err := validateWindow(presignedWindow(q), cred, now)
-	if err != nil {
-		return Result{}, err
-	}
-	principal, err := presignedPrincipal(cred, q.Get(paramSecurityToken), store, now)
-	if err != nil {
-		return Result{}, err
-	}
-
-	signature := strings.ToLower(q.Get(paramSignature))
 	signed := strings.Split(q.Get(paramSignedHeaders), ";")
 	if !contains(signed, "host") {
-		return Result{}, fmt.Errorf("%w: %s %q does not sign host", ErrMalformed, paramSignedHeaders,
+		return presignedAuth{}, fmt.Errorf("%w: %s %q does not sign host", ErrMalformed, paramSignedHeaders,
 			q.Get(paramSignedHeaders))
 	}
 	unsigned := url.Values{}
@@ -67,19 +104,9 @@ func PresignedCall(r *http.Request, exp RequestExpectation, store *Store, now ti
 			unsigned[k] = vs
 		}
 	}
-	canonical, err := presignedCanonical(r, unsigned, signed)
-	if err != nil {
-		return Result{}, err
-	}
-	if !hmac.Equal([]byte(signString(canonical, cred, principal.SecretKey, signedAt)), []byte(signature)) {
-		return Result{}, ErrBadSignature
-	}
-	return Result{
-		AccessKeyID: cred.AccessKeyID,
-		Principal:   principal.ARN,
-		Service:     principal.Service,
-		IssuedAt:    signedAt,
-		ExpiresAt:   expiresAt,
+	return presignedAuth{
+		query: q, unsigned: unsigned, cred: cred, signed: signed,
+		signature: strings.ToLower(q.Get(paramSignature)),
 	}, nil
 }
 

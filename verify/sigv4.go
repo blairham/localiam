@@ -196,11 +196,15 @@ type Expectation struct {
 // log how much life a presented token had left — the direct signal for the
 // mint-once-never-refresh bug class. Principal is the ARN the key maps to;
 // Service is the workload name the policy layer keys on, so a verified token
-// can be authorized without a second lookup.
+// can be authorized without a second lookup. Session is the claims of the
+// signed session token the caller presented, nil for any other credential;
+// S3Request and S3Presigned fill it, so a gateway can authorize a session by
+// the policies it names.
 //
 // Field order is fieldalignment's, not ours — govet reorders this struct and
 // strips per-field comments, hence the block above.
 type Result struct {
+	Session     *SessionClaims
 	IssuedAt    time.Time
 	ExpiresAt   time.Time
 	AccessKeyID string

@@ -241,16 +241,25 @@ func canonicalURI(escaped string) string {
 
 // signString signs a canonical request under a credential scope.
 func signString(canonical string, cred credential, secretKey string, signedAt time.Time) string {
-	scope := strings.Join([]string{cred.Date, cred.Region, cred.Service, "aws4_request"}, "/")
 	stringToSign := strings.Join([]string{
 		Algorithm,
 		signedAt.Format(timeFormat),
-		scope,
+		cred.scope(),
 		hexSHA256(canonical),
 	}, "\n")
+	return hex.EncodeToString(hmacRaw(signingKey(secretKey, cred), stringToSign))
+}
+
+// signingKey is SigV4's derived key for a credential scope. The S3 chunk and
+// trailer signatures are made with the same key as the request's.
+func signingKey(secretKey string, cred credential) []byte {
 	key := hmacBytes([]byte("AWS4"+secretKey), cred.Date)
 	key = hmacBytes(key, cred.Region)
 	key = hmacBytes(key, cred.Service)
-	key = hmacBytes(key, "aws4_request")
-	return hex.EncodeToString(hmacRaw(key, stringToSign))
+	return hmacBytes(key, "aws4_request")
+}
+
+// scope is a credential's scope, as a string to sign names it.
+func (c credential) scope() string {
+	return strings.Join([]string{c.Date, c.Region, c.Service, "aws4_request"}, "/")
 }

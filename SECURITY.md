@@ -30,6 +30,10 @@ It is **not** an authentication system for anything you care about:
   holder of a token from an OIDC provider, that `-trust-file` names; anyone holding the session
   key can sign such a credential. Every other STS action is refused.
 - `localiam gen-certs` writes a private key to disk for a throwaway CA.
+- The `policy` package evaluates IAM policy documents only as far as Allow,
+  Deny, Action, Resource and their Not forms with wildcards; it refuses a
+  document with a Condition or a Principal rather than evaluate it, and it is
+  no substitute for IAM's own evaluation.
 - With `LOCALIAM_SHELL_TOKEN` set, `localiam server` mounts `POST /debug/sh`, a
   gated diagnostic shell, on its API port. It cannot exec, write or signal,
   and it reads only `/proc` and `/sys/fs/cgroup` (never `environ`), but it is

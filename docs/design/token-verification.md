@@ -71,6 +71,42 @@ evaluate IAM policy ("may this role write that topic") — that lives in `policy
 deliberately small. The bugs actually being chased are mint-once-never-refresh,
 stale token on reconnect, and refresh callbacks that never fire — all lifecycle.
 
+## S3 requests
+
+`verify.S3Request` and `verify.S3Presigned` are for an S3 gateway that imports
+localiam as a Go module. S3 departs from every other service's SigV4 in three
+ways, each of which breaks a verifier written for the rest:
+
+- **The payload hash is the client's.** `x-amz-content-sha256` names it: a hex
+  SHA-256, `UNSIGNED-PAYLOAD`, or one of the aws-chunked modes. A hex hash
+  binds the body only once the body is read, so that check moves to the end of
+  `S3Result.Body`, which returns the decoded payload and, instead of `io.EOF`,
+  the error that invalidates the request. A gateway reads it to `io.EOF` before
+  committing anything.
+- **aws-chunked bodies carry their own signatures.** In
+  `STREAMING-AWS4-HMAC-SHA256-PAYLOAD[-TRAILER]` each chunk's signature chains
+  from the previous one, the first from the request's; no byte of a chunk is
+  returned before its signature verifies, and a trailer signature covers the
+  trailing checksums. `STREAMING-UNSIGNED-PAYLOAD-TRAILER` has no chunk
+  signatures, and its trailing checksum (CRC32, CRC32C, CRC64NVME, SHA-1,
+  SHA-256) is checked against the decoded body.
+- **The path is encoded once.** Every other service signs the already-encoded
+  path encoded again; S3 does not, and keeps empty segments.
+
+Every `x-amz-*` header present must be signed, as S3 requires, so a relay
+cannot add `x-amz-copy-source` to a signed request. A presigned URL's
+`X-Amz-Expires` is required and at most seven days.
+
+The cross-check is three clients: aws-sdk-go-v2's S3 client (hex, unsigned and
+unsigned-trailer `PutObject`) and presigner, minio-go's streaming signer and
+client (the signed chunked modes, which the AWS SDK for Go does not sign), and
+AWS's own published chunked-upload example, whose seed and chunk signatures are
+pinned in `TestS3StreamingAWSExample`.
+
+A session credential's claims come back on `Result.Session` (role, principal,
+`pol`, `spol`, `svc`, expiry), and `policy.Authorize` evaluates the documents
+they name, intersecting the session policy with the base as STS does.
+
 ## The four token shapes
 
 Three stores, but **four** shapes, because real clients use both MSK SASL
