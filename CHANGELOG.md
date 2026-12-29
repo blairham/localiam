@@ -9,6 +9,13 @@ The project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 The sections for v0.0.4 and earlier were reconstructed from those releases'
 notes when this file was started.
 
+## [0.10.0](https://github.com/blairham/localiam/compare/v0.9.0...v0.10.0) (2026-12-29)
+
+
+### Added
+
+* **verify:** S3 requests, presigned S3 URLs and session claims; export the policy package ([#114](https://github.com/blairham/localiam/issues/114)) ([6f34355](https://github.com/blairham/localiam/commit/6f343556c8262ee48f505277d0092b72b5b0c3b9)), closes [#113](https://github.com/blairham/localiam/issues/113)
+
 ## [0.9.0](https://github.com/blairham/localiam/compare/v0.8.0...v0.9.0) (2026-12-22)
 
 
