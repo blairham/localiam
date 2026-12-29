@@ -9,6 +9,15 @@ The project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html
 The sections for v0.0.4 and earlier were reconstructed from those releases'
 notes when this file was started.
 
+## [0.10.1](https://github.com/blairham/localiam/compare/v0.10.0...v0.10.1) (2026-12-29)
+
+
+### Fixed
+
+* **policy:** refuse what IAM refuses and match a wildcard in the value ([#143](https://github.com/blairham/localiam/issues/143)) ([8d02aa2](https://github.com/blairham/localiam/commit/8d02aa275cc175319b35de3cb040a60fb23c33ee))
+* **verify:** bound SignedHeaders, sort the canonical query by pair, and keep session claims ([5ff74f4](https://github.com/blairham/localiam/commit/5ff74f4e93769edb0dff37b25c71e1ad4c1094c5))
+* **verify:** give an S3 body's verdict with its last declared byte ([#145](https://github.com/blairham/localiam/issues/145)) ([e0998ea](https://github.com/blairham/localiam/commit/e0998ea163de10fe0e3a488e3a51e89fc01f5a6b))
+
 ## [0.10.0](https://github.com/blairham/localiam/compare/v0.9.0...v0.10.0) (2026-12-29)
 
 
