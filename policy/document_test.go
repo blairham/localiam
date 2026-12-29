@@ -4,6 +4,7 @@
 package policy_test
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -178,4 +179,151 @@ func TestParseDocumentRefuses(t *testing.T) {
 	}
 	// A null Condition is no condition.
 	doc(t, `{"Statement":[{"Effect":"Allow","Action":"s3:*","Resource":"*","Condition":null}]}`)
+}
+
+// TestAWildcardInTheValueStillMatches: an S3 key may hold a `*` or `?` of its
+// own, and the pattern's `*` must still match across it. The pattern's `*`
+// was taken as a literal match for the key's, with no way back, so a Deny on
+// b/secret/* let b/secret/*x through (#118).
+func TestAWildcardInTheValueStillMatches(t *testing.T) {
+	t.Parallel()
+	deny := doc(t, `{"Statement":[
+		{"Effect":"Deny","Action":"s3:*","Resource":"arn:aws:s3:::b/secret/*"},
+		{"Effect":"Allow","Action":"*","Resource":"*"}]}`)
+	notResource := doc(t, `{"Statement":{"Effect":"Allow","Action":"s3:*","NotResource":"arn:aws:s3:::b/secret/*"}}`)
+	action := doc(t, `{"Statement":{"Effect":"Deny","Action":"s3:Get*","Resource":"*"}}`)
+	for _, key := range []string{"secret/*x", "secret/*", "secret/x*", "secret/ax", "secret/?x", "secret/**y"} {
+		if got := deny.Evaluate("s3:PutObject", policy.S3Resource("b", key)); got != policy.ExplicitDeny {
+			t.Errorf("Deny on b/secret/*, key %q: %s", key, got)
+		}
+		if got := notResource.Evaluate("s3:PutObject", policy.S3Resource("b", key)); got != policy.ImplicitDeny {
+			t.Errorf("Allow NotResource b/secret/*, key %q: %s", key, got)
+		}
+	}
+	if got := deny.Evaluate("s3:PutObject", policy.S3Resource("b", "public/*x")); got != policy.Allow {
+		t.Errorf("outside the Deny: %s", got)
+	}
+	if got := action.Evaluate("s3:Get*x", "*"); got != policy.ExplicitDeny {
+		t.Errorf("Deny s3:Get* on the action s3:Get*x: %s", got)
+	}
+}
+
+// TestEmptyListsAreRefused: null leaves a list unset and an empty list or
+// string is refused, so neither passes the "exactly one of" checks. null
+// became [""], which did: "NotAction": null allowed every action and a Deny
+// with "Action": null denied nothing (#120).
+func TestEmptyListsAreRefused(t *testing.T) {
+	t.Parallel()
+	for _, raw := range []string{
+		`{"Statement":{"Effect":"Allow","NotAction":null,"Resource":"*"}}`,
+		`{"Statement":{"Effect":"Allow","NotAction":[],"Resource":"*"}}`,
+		`{"Statement":{"Effect":"Allow","NotAction":"","Resource":"*"}}`,
+		`{"Statement":{"Effect":"Allow","Action":"s3:*","NotResource":null}}`,
+		`{"Statement":{"Effect":"Allow","Action":"s3:*","NotResource":[]}}`,
+		`{"Statement":{"Effect":"Deny","Action":null,"Resource":"*"}}`,
+		`{"Statement":{"Effect":"Deny","Action":[],"Resource":"*"}}`,
+		`{"Statement":{"Effect":"Deny","Action":["s3:*",""],"Resource":"*"}}`,
+		`{"Statement":{"Effect":"Deny","Action":"s3:*","Resource":""}}`,
+		`{"Statement":null}`,
+	} {
+		if d, err := policy.ParseDocument([]byte(raw)); err == nil {
+			t.Errorf("parsed %s: %+v", raw, d.Statement)
+		}
+	}
+	// null beside the list that is set is that list alone.
+	d := doc(t, `{"Statement":{"Effect":"Deny","Action":"s3:*","NotAction":null,"Resource":"*"}}`)
+	if got := d.Evaluate("s3:GetObject", "arn:aws:s3:::b"); got != policy.ExplicitDeny {
+		t.Errorf("Deny with a null NotAction beside its Action: %s", got)
+	}
+}
+
+// TestAPolicyVariableInAResourceIsRefused under Version 2012-10-17, where IAM
+// substitutes it: matched literally it matched nothing, so a Deny on
+// b/${aws:username}/* denied alice nothing (#124). Under the older versions
+// IAM matches it literally, as this does.
+func TestAPolicyVariableInAResourceIsRefused(t *testing.T) {
+	t.Parallel()
+	for _, raw := range []string{
+		`{"Version":"2012-10-17","Statement":{"Effect":"Deny","Action":"s3:*",` +
+			`"Resource":"arn:aws:s3:::b/${aws:username}/*"}}`,
+		`{"Version":"2012-10-17","Statement":{"Effect":"Allow","Action":"s3:*",` +
+			`"NotResource":["arn:aws:s3:::b/x","arn:aws:s3:::b/${aws:userid}"]}}`,
+		`{"Version":"2012-10-17","Statement":{"Effect":"Allow","Action":"s3:*","Resource":"arn:aws:s3:::b/${*}"}}`,
+	} {
+		if _, err := policy.ParseDocument([]byte(raw)); err == nil {
+			t.Errorf("parsed %s", raw)
+		}
+	}
+	for _, version := range []string{"", "2008-10-17"} {
+		d := doc(t, `{"Version":"`+version+`","Statement":{"Effect":"Allow","Action":"s3:*",`+
+			`"Resource":"arn:aws:s3:::b/${aws:username}/*"}}`)
+		if got := d.Evaluate("s3:GetObject", policy.S3Resource("b", "${aws:username}/a")); got != policy.Allow {
+			t.Errorf("version %q, literal match: %s", version, got)
+		}
+	}
+}
+
+// TestOnlyAnAllowGrants, whatever built the Document, and json.Unmarshal into
+// one checks it as ParseDocument does. Any Effect but "Deny" granted, and a
+// plain decode dropped a Condition (#126).
+func TestOnlyAnAllowGrants(t *testing.T) {
+	t.Parallel()
+	built := &policy.Document{Statement: []policy.Statement{
+		{Effect: "deny", Action: []string{"*"}, Resource: []string{"*"}},
+		{Effect: "", Action: []string{"*"}, Resource: []string{"*"}},
+	}}
+	if got := built.Evaluate("s3:GetObject", "arn:aws:s3:::b"); got != policy.ImplicitDeny {
+		t.Errorf("Effect deny and empty: %s", got)
+	}
+	for _, raw := range []string{
+		`{"Statement":[{"Effect":"deny","Action":["*"],"Resource":["*"]}]}`,
+		`{"Statement":[{"Effect":"Allow","Action":["*"],"Resource":["*"],` +
+			`"Condition":{"Bool":{"aws:MultiFactorAuthPresent":"true"}}}]}`,
+	} {
+		var d policy.Document
+		if err := json.Unmarshal([]byte(raw), &d); err == nil {
+			t.Errorf("json.Unmarshal took %s: %+v", raw, d)
+		}
+	}
+	var d policy.Document
+	if err := json.Unmarshal([]byte(grantsPolicy), &d); err != nil {
+		t.Fatalf("json.Unmarshal: %v", err)
+	}
+	if got := d.Evaluate("s3:GetObject", policy.S3Resource("logs", "a")); got != policy.Allow {
+		t.Errorf("decoded grants: %s", got)
+	}
+	// What json.Marshal writes of a Document reads back as the same Document.
+	out, err := json.Marshal(&d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var back policy.Document
+	if err := json.Unmarshal(out, &back); err != nil {
+		t.Fatalf("round trip of %s: %v", out, err)
+	}
+}
+
+// TestUnknownAndDuplicateElementsAreRefused, as IAM refuses them. A
+// misspelled Condition parsed as an unconditional Allow, and a duplicate let
+// "Condition": null after a real one get past the refusal (#127).
+func TestUnknownAndDuplicateElementsAreRefused(t *testing.T) {
+	t.Parallel()
+	for name, raw := range map[string]string{
+		"an unknown condition": `{"Statement":{"Effect":"Allow","Action":"s3:*","Resource":"*",` +
+			`"Conditions":{"Bool":{"aws:SecureTransport":"true"}}}}`,
+		"a condition then null": `{"Statement":{"Effect":"Allow","Action":"s3:*","Resource":"*",` +
+			`"Condition":{"Bool":{"aws:SecureTransport":"true"}},"Condition":null}}`,
+		"a principal then null": `{"Statement":{"Effect":"Allow","Principal":"*","Principal":null,` +
+			`"Action":"s3:*","Resource":"*"}}`,
+		"two effects":            `{"Statement":{"Effect":"Deny","Effect":"Allow","Action":"s3:*","Resource":"*"}}`,
+		"a lowercase condition":  `{"Statement":{"Effect":"Allow","Action":"s3:*","Resource":"*","condition":{"a":{}}}}`,
+		"an unknown top element": `{"Statement":{"Effect":"Allow","Action":"s3:*","Resource":"*"},"Extra":1}`,
+		"two statements":         `{"Statement":{"Effect":"Deny","Action":"s3:*","Resource":"*"},"Statement":[]}`,
+		"a statement not object": `{"Statement":["x"]}`,
+	} {
+		if _, err := policy.ParseDocument([]byte(raw)); err == nil {
+			t.Errorf("%s: parsed %s", name, raw)
+		}
+	}
+	doc(t, `{"Version":"2012-10-17","Id":"x","Statement":[{"Sid":"a","Effect":"Allow","Action":"s3:*","Resource":"*"}]}`)
 }
