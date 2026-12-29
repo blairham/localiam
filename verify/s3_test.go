@@ -695,6 +695,17 @@ func TestS3PresignedRefusals(t *testing.T) {
 		{name: "longer than seven days", want: verify.ErrMalformed, edit: func(_ *s3Server, url string) string {
 			return strings.Replace(url, "X-Amz-Expires=900", "X-Amz-Expires=604801", 1)
 		}},
+		// Converted to a Duration before the cap, these wrapped: the first
+		// negative (ErrExpired), the second small enough to pass (#133).
+		{name: "expires wraps negative", want: verify.ErrMalformed, edit: func(_ *s3Server, url string) string {
+			return strings.Replace(url, "X-Amz-Expires=900", "X-Amz-Expires=9223372037", 1)
+		}},
+		{name: "expires wraps small", want: verify.ErrMalformed, edit: func(_ *s3Server, url string) string {
+			return strings.Replace(url, "X-Amz-Expires=900", "X-Amz-Expires=18446744074", 1)
+		}},
+		{name: "no expires", want: verify.ErrMalformed, edit: func(_ *s3Server, url string) string {
+			return strings.Replace(url, "X-Amz-Expires=900&", "", 1)
+		}},
 		{name: "another key", want: verify.ErrBadSignature, edit: func(_ *s3Server, url string) string {
 			return strings.Replace(url, "/bucket/a?", "/bucket/b?", 1)
 		}},

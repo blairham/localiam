@@ -189,8 +189,11 @@ func S3Presigned(
 		return S3Result{}, err
 	}
 	raw := p.query.Get(paramExpires)
-	ttl, err := strconv.Atoi(raw)
-	if err != nil || ttl <= 0 || time.Duration(ttl)*time.Second > MaxPresignedExpires {
+	// Compared in whole seconds: converted to a Duration first, a large value
+	// wrapped, negative (ErrExpired, not ErrMalformed) or small enough to
+	// pass the cap (#133).
+	ttl, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || ttl <= 0 || ttl > int64(MaxPresignedExpires/time.Second) {
 		return S3Result{}, fmt.Errorf("%w: %s %q, want 1 to %d seconds", ErrMalformed, paramExpires, raw,
 			int(MaxPresignedExpires.Seconds()))
 	}
@@ -248,7 +251,7 @@ func s3Headers(r *http.Request, a authorization, exp RequestExpectation) (string
 	if !validPayload(payload, true) {
 		return "", fmt.Errorf("%w: x-amz-content-sha256 %q", ErrMalformed, payload)
 	}
-	if !contains(a.signedHeaders, "x-amz-content-sha256") {
+	if !signedHas(a.signedHeaders, "x-amz-content-sha256") {
 		return "", fmt.Errorf("%w: x-amz-content-sha256 must be signed", ErrIncompleteSignature)
 	}
 	return payload, allAmzSigned(r, a.signedHeaders)
@@ -288,10 +291,15 @@ func validPayload(v string, streaming bool) bool {
 // does ("There were headers present in the request which were not signed"):
 // otherwise anyone relaying a signed request could add x-amz-copy-source,
 // x-amz-acl or x-amz-tagging to it, and the signature would still verify.
+//
+// It runs before the credential is looked up, so its cost is anyone's to
+// choose: a linear scan of the signed list per header cost 1.36 s of CPU for
+// one request with an unknown key (#125). The list is ascending and bounded
+// (parseSignedHeaders), so each header is a binary search.
 func allAmzSigned(r *http.Request, signed []string) error {
 	for name := range r.Header {
 		lower := strings.ToLower(name)
-		if strings.HasPrefix(lower, "x-amz-") && !contains(signed, lower) {
+		if strings.HasPrefix(lower, "x-amz-") && !signedHas(signed, lower) {
 			return fmt.Errorf("%w: header %s is not signed", ErrIncompleteSignature, lower)
 		}
 	}
@@ -321,19 +329,11 @@ func s3Principal(
 		}
 		principal, claims = c.principal(sessions, token), c
 	case store != nil:
-		p, err := store.Resolve(cred.AccessKeyID, token)
+		p, c, err := store.resolve(cred.AccessKeyID, token)
 		if err != nil {
 			return Principal{}, nil, err
 		}
-		principal = p
-		if k := store.SessionKey(); k != nil && token != "" {
-			// Resolve verified this token with k a moment ago, so the claims
-			// are the same session's; reading them again keeps Store free of
-			// a claims field nothing else needs.
-			if c, err := k.Claims(cred.AccessKeyID, token); err == nil {
-				claims = c
-			}
-		}
+		principal, claims = p, c
 	default:
 		return Principal{}, nil, fmt.Errorf("%w: %s", ErrUnknownKey, cred.AccessKeyID)
 	}
